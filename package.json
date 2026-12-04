@@ -1,0 +1,40 @@
+{
+  "name": "3dprinting",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "test": "node --test",
+    "check": "node sync-index.mjs --check && node --test",
+    "test:browser": "node scripts/browser-check.mjs",
+    "predev": "node sync-index.mjs",
+    "prebuild": "node sync-index.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/playerkousas-rgb/3dprinting.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/playerkousas-rgb/3dprinting/issues"
+  },
+  "homepage": "https://github.com/playerkousas-rgb/3dprinting#readme",
+  "dependencies": {
+    "jszip": "^3.10.2",
+    "manifold-3d": "^3.5.5",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^158.0.0",
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
