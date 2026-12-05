@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import {cutModel,solidFromGeometry,toGeometry,solidCentroid,suggestPlacement,assertNoPartIntersections,assertIntegratedInsertionPath,choosePuzzleTab} from '../js/geometry.js';
+import {cutModel,cutWithFallback,solidFromGeometry,toGeometry,solidCentroid,suggestPlacement,assertNoPartIntersections,assertIntegratedInsertionPath,choosePuzzleTab} from '../js/geometry.js';
 import * as THREE from 'three';
 const M=await Module(); M.setup();
 test('600 mm cube fits 180 mm limit and adapts holes to large interfaces',()=>{
@@ -207,4 +207,32 @@ test('small single-axis seam can use one integral round peg',()=>{
 
 test('puzzle tab placement favours material on both sides rather than a fixed seam midpoint',()=>{
  const foot=M.Manifold.cube([100,40,20]),stem=M.Manifold.cube([20,100,20]),solid=foot.add(stem);foot.delete();stem.delete();const result=choosePuzzleTab(M,solid,0,50,0,100,14,20);assert.equal(result.fraction,0.375);assert.ok(result.score>0);solid.delete();
+});
+
+test('explicit nonuniform cut planes place pins at the requested seam and enforce printer bounds',()=>{
+  const shape=M.Manifold.cube([100,40,40]);
+  for(const jointType of ['none','pins','integrated']){
+    const result=cutModel(M,shape,[100,40,40],70,()=>{},{jointType,cutPlanes:[[40],[],[]]});
+    assert.equal(result.parts.length,2);
+    if(jointType!=='none')assert.ok(result.joints[0].centers.every(c=>Math.abs(c[0]-40)<1e-5));
+    for(const p of result.parts){const b=p.solid.boundingBox();assert.ok(b.max.every((v,i)=>v-b.min[i]<=70+1e-5));p.solid.delete();}
+  }
+  for(const planes of [[[20],[],[]],[[60,40],[],[]],[[100],[],[]],[[NaN],[],[]]])assert.throws(()=>cutModel(M,shape,[100,40,40],70,()=>{},{jointType:'pins',cutPlanes:planes}));
+  assert.throws(()=>cutModel(M,shape,[100,40,40],70,()=>{},{jointType:'puzzle',cutPlanes:[[50],[],[]]}),/不支援/);
+  shape.delete();
+});
+
+
+test('fallback moves a cut away from a narrow neck only when safe connector validation succeeds',()=>{
+ const left=M.Manifold.cube([48,40,40]),r=M.Manifold.cube([48,40,40]),right=r.translate([52,0,0]);r.delete();
+ const n=M.Manifold.cube([4,8,8]),neck=n.translate([48,16,16]);n.delete();const tmp=left.add(neck),shape=tmp.add(right);
+ assert.throws(()=>cutModel(M,shape,[100,40,40],70,()=>{},{jointType:'pins'}),/插銷窿/);
+ const result=cutWithFallback(M,shape,[100,40,40],70,()=>{},{jointType:'pins'});assert.equal(result.fallbackUsed,true);assert.equal(result.parts.length,2);assert.ok(result.joints[0].centers[0][0]<48||result.joints[0].centers[0][0]>52);
+ for(const p of result.parts){const b=p.solid.boundingBox();assert.ok(b.max.every((v,i)=>v-b.min[i]<=70+1e-5));p.solid.delete();}for(const x of [left,right,neck,tmp,shape])x.delete();
+});
+
+test('fallback never exports a thin part when no candidate can hold a connector',()=>{
+ const solid=M.Manifold.cube([100,8,8]);let retries=0;
+ assert.throws(()=>cutWithFallback(M,solid,[100,8,8],70,p=>{if(p.stage==='retry')retries++;},{jointType:'pins'}),/插銷窿/);
+ assert.ok(retries>0&&retries<=6);solid.delete();
 });

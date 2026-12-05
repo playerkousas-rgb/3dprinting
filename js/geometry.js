@@ -192,19 +192,30 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
   const jointType=options.jointType??'pins',clearance=options.clearance??0.4;
   if(!['pins','none','puzzle','integrated','dovetail'].includes(jointType)||!Number.isFinite(clearance)||clearance<0||clearance>1)throw Error('接合方式或公差無效。');
   if (!Number.isFinite(maxEdge) || maxEdge < 30 || maxEdge > 5000) throw Error('打印機最大邊長必須介乎 30 至 5000 mm。');
+  if(options.cutPlanes!=null&&['puzzle','dovetail'].includes(jointType))throw Error('此接合方式不支援指定切割平面。');
   if(jointType==='puzzle')return cutPuzzle(M,solid,size,maxEdge,options.puzzleMinHeight??0,onProgress,clearance);
   if(jointType==='dovetail')return cutCuboidDovetail(M,solid,size,maxEdge,clearance,onProgress);
   const protrusion=7.6;
   // Reserve space for positive-direction protrusions on split axes.
-  const counts=size.map(n=>n<=maxEdge+1e-7?1:Math.max(1,Math.ceil((n-1e-7)/(jointType==='integrated'?maxEdge-protrusion:maxEdge))));
+  const limit=jointType==='integrated'?maxEdge-protrusion:maxEdge;
+  let boundaries;
+  if(options.cutPlanes!=null){
+    if(!Array.isArray(options.cutPlanes)||options.cutPlanes.length!==3||options.cutPlanes.some(a=>!Array.isArray(a)||a.length>124))throw Error('切割平面格式無效。');
+    boundaries=options.cutPlanes.map((planes,axis)=>{
+      let prev=0;for(const p of planes){if(typeof p!=='number'||!Number.isFinite(p)||p<=prev+1e-5||p>=size[axis]-1e-5)throw Error('切割平面必須位於模型內並按順序排列。');prev=p;}
+      const edges=[0,...planes,size[axis]];
+      if(edges.slice(1).some((v,i)=>v-edges[i]>(planes.length&&jointType==='integrated'?limit:maxEdge)+1e-5))throw Error('切割平面之間的距離超出打印機尺寸。');
+      return edges;
+    });
+  }else boundaries=size.map(n=>{const count=n<=maxEdge+1e-7?1:Math.max(1,Math.ceil((n-1e-7)/limit));return Array.from({length:count+1},(_,i)=>n*i/count);});
+  const counts=boundaries.map(a=>a.length-1);
   const cellCount=counts.reduce((a,b)=>a*b,1);
   if (cellCount>125) throw Error('格仔超過 125 格，請增加打印機尺寸或縮小模型。');
-  const width=size.map((n,i)=>n/counts[i]);
   const parts=[], cells=new Map(), joints=[];
   let cellDone=0;
   try {
     for(let z=0;z<counts[2];z++) for(let y=0;y<counts[1];y++) for(let x=0;x<counts[0];x++) {
-      const idx=[x,y,z], corner=idx.map((n,i)=>n*width[i]);
+      const idx=[x,y,z], corner=idx.map((n,i)=>boundaries[i][n]), width=idx.map((n,i)=>boundaries[i][n+1]-boundaries[i][n]);
       const rawBox=M.Manifold.cube(width), box=rawBox.translate(corner);rawBox.delete();
       const piece=solid.intersect(box);box.delete();
       if(!piece.isEmpty() && piece.volume()>=1e-6) {
@@ -230,11 +241,12 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
       for(const b of cells.get(next.join(','))||[])neighborPairs.push({a,b,axis});
     }
     for(const {a,b,axis} of neighborPairs) {
-      const other=[0,1,2].filter(i=>i!==axis), plane=(a.idx[axis]+1)*width[axis];
+      const other=[0,1,2].filter(i=>i!==axis), plane=boundaries[axis][a.idx[axis]+1];
+      const width=a.idx.map((n,i)=>boundaries[i][n+1]-boundaries[i][n]);
       // Compare thin slices from both sides at the same position. Unlike a slice
       // of the whole input, this identifies the actual pair of components.
       const slabSize=[...width];slabSize[axis]=0.2;
-      const slabPos=a.idx.map((n,i)=>n*width[i]);slabPos[axis]=plane-0.1;
+      const slabPos=a.idx.map((n,i)=>boundaries[i][n]);slabPos[axis]=plane-0.1;
       const base=M.Manifold.cube(slabSize),slab=base.translate(slabPos);base.delete();
       const sa=a.solid.intersect(slab), sb=b.solid.intersect(slab);slab.delete();
       const delta=[0,0,0];delta[axis]=0.1;
@@ -257,7 +269,7 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
               const c=[0,0,0];c[axis]=plane;
               c[other[0]]=bounds.min[other[0]]+(bounds.max[other[0]]-bounds.min[other[0]])*i/steps;
               c[other[1]]=bounds.min[other[1]]+(bounds.max[other[1]]-bounds.min[other[1]])*j/steps;
-              if(other.some(k=>c[k]-a.idx[k]*width[k]<6 || (a.idx[k]+1)*width[k]-c[k]<6)) continue;
+              if(other.some(k=>c[k]-boundaries[k][a.idx[k]]<6 || boundaries[k][a.idx[k]+1]-c[k]<6)) continue;
               // Ensure this point belongs to this specific mating region, not just its bounding box.
               const rayStart=[...c],rayEnd=[...c];rayStart[axis]=plane-0.2;rayEnd[axis]=plane+0.3;
               if(region.rayCast(rayStart,rayEnd).length===0)continue;
@@ -354,6 +366,35 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
     if(insertionChecked)assertIntegratedInsertionPath(M,parts,joints,clearance);
     return {parts,jointCount,connectorCount,counts,joints,jointType,insertionChecked};
   } catch (error) {for(const p of parts)p.solid.delete();throw error;}
+}
+
+// If a uniform grid cannot accommodate a round joint, try a bounded set of
+// nearby full-axis planes. This is a geometric fallback, not semantic planning.
+// Every candidate must pass the same connector, connectivity and size checks.
+export function cutWithFallback(M,solid,size,maxEdge,onProgress=()=>{},options={}) {
+  try{return {...cutModel(M,solid,size,maxEdge,onProgress,options),fallbackUsed:false};}
+  catch(first){
+    if(options.cutPlanes!=null||!['pins','integrated'].includes(options.jointType??'pins')||!String(first.message).includes('有切口放唔落安全的插銷窿'))throw first;
+    const limit=(options.jointType==='integrated')?maxEdge-7.6:maxEdge;
+    const counts=size.map(n=>n<=maxEdge+1e-7?1:Math.ceil((n-1e-7)/limit));
+    if(counts.reduce((a,b)=>a*b,1)>125)throw first;
+    const original=counts.map((count,axis)=>Array.from({length:count-1},(_,i)=>size[axis]*(i+1)/count));
+    const candidates=[];
+    for(let axis=0;axis<3;axis++)for(let i=0;i<original[axis].length;i++){
+      const p=original[axis][i],prev=i?original[axis][i-1]:0,next=i+1<original[axis].length?original[axis][i+1]:size[axis];
+      const low=Math.max(prev+0.01,next-limit),high=Math.min(next-0.01,prev+limit);
+      for(const position of [low+0.01,high-0.01,(low+p)/2,(p+high)/2]){
+        if(Math.abs(position-p)<0.01)continue;
+        const plan=original.map(a=>a.slice());plan[axis][i]=position;candidates.push(plan);
+      }
+    }
+    for(const [i,cutPlanes] of candidates.slice(0,6).entries()){
+      onProgress({stage:'retry',current:i+1,total:Math.min(candidates.length,6)});
+      try{return {...cutModel(M,solid,size,maxEdge,onProgress,{...options,cutPlanes}),fallbackUsed:true,cutPlanes};}
+      catch(error){if(!String(error.message).includes('有切口放唔落安全的插銷窿')&&!String(error.message).includes('未能找到可連接的切口')&&!String(error.message).includes('插銷窿令切件分開')&&!String(error.message).includes('接合後零件超出打印機尺寸')&&!String(error.message).includes('公母榫的直線插入路徑受阻')&&!String(error.message).includes('互相穿插'))throw error;}
+    }
+    throw first;
+  }
 }
 
 // Volume centroid for a homogeneous closed solid (not the centre of a sliced,

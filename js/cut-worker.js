@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import Module from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
-import {solidFromGeometry,cutModel,toGeometry,colorsForSolid,solidCentroid,suggestPlacement} from './geometry.js';
+import {solidFromGeometry,cutWithFallback,toGeometry,colorsForSolid,solidCentroid,suggestPlacement} from './geometry.js';
 import {applyFaceColorRules} from './color-rules.js';
 import {coplanarRegion,brushRegion} from './paint-regions.js';
 import {read3MF} from './three-mf.js';
@@ -44,14 +44,14 @@ self.onmessage=async ({data})=>{
       const M=await modulePromise;let solid;let result;
       try{
         const prepared=solidFromGeometry(M,source,data.target,sourceColors);solid=prepared.solid;
-        result=cutModel(M,solid,prepared.size,data.edge,progress=>self.postMessage({type:'progress',...progress}),{jointType:data.jointType,clearance:data.clearance,puzzleMinHeight:data.puzzleMinHeight});
+        result=cutWithFallback(M,solid,prepared.size,data.edge,progress=>self.postMessage({type:'progress',...progress}),{jointType:data.jointType,clearance:data.clearance,puzzleMinHeight:data.puzzleMinHeight,cutPlanes:data.cutPlanes});
         const transfer=[],parts=result.parts.map(part=>{
           const geometry=toGeometry(part.solid),positions=geometry.attributes.position.array,index=geometry.index.array;
           transfer.push(positions.buffer,index.buffer);geometry.dispose();
           const centroid=solidCentroid(part.solid),placement=suggestPlacement(part.solid,centroid);
           return {idx:part.idx,component:part.component,centroid,placement,positions,index,colors:sourceColors ? colorsForSolid(part.solid,prepared.colorID,sourceColors) : null,metadata:sourceMetadata,objectInfo:sourceObjectInfo};
         });
-        self.postMessage({type:'cut',parts,joints:result.joints,jointCount:result.jointCount,connectorCount:result.connectorCount,jointType:result.jointType,puzzleUnverified:result.puzzleUnverified||0,insertionChecked:result.insertionChecked===true},transfer);
+        self.postMessage({type:'cut',parts,joints:result.joints,jointCount:result.jointCount,connectorCount:result.connectorCount,jointType:result.jointType,puzzleUnverified:result.puzzleUnverified||0,insertionChecked:result.insertionChecked===true,fallbackUsed:result.fallbackUsed===true,cutPlanes:result.cutPlanes||null},transfer);
       }finally{solid?.delete();if(result)for(const part of result.parts)part.solid.delete();}
     }
   }catch(error){self.postMessage({type:'error',message:error?.message||'計算失敗，請嘗試較小或較簡單的模型。'});}

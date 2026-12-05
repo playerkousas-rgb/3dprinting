@@ -1,3 +1,4 @@
+import {validateCutPlanes} from './cut-planes.js';
 // A capability-limited bridge. Creation represents explicit user consent.
 // Callers must independently verify the parent origin before constructing it.
 export function createCanvasBridge({api,parent,origin,session,onClose=()=>{},onColors=()=>{},onSplit=()=>{}}){
@@ -14,6 +15,8 @@ export function createCanvasBridge({api,parent,origin,session,onClose=()=>{},onC
     try{
       let result,transfer=[];
       switch(d.type){
+        case 'model-info': result=api.getModelInfo();break;
+        case 'cut-planes': {const planes=validateCutPlanes(d.planes);api.setCutPlanes(planes);result={ok:true,planes};break;}
         case 'source': {const mesh=api.getSourceMesh();result=mesh;transfer=[mesh.positions.buffer];break;}
         case 'configure':
           // Validate all fields before mutating the session.
@@ -37,7 +40,7 @@ export function createCanvasBridge({api,parent,origin,session,onClose=()=>{},onC
     try{api.cancel();}catch{}try{api.dispose();}catch{}onClose();
   }
   window.addEventListener('message',receive);
-  send('ready',null,{capabilities:['source','configure','face-colors','color-rules','paint','reset-colors','split','parts','export']});
+  send('ready',null,{capabilities:['source','model-info','cut-planes','configure','face-colors','color-rules','paint','reset-colors','split','parts','export']});
   return {close};
 }
 
