@@ -7,7 +7,8 @@
 await ColorCut.loadSTL(file);
 ColorCut.setTargetSize(600); // 最長邊，mm
 ColorCut.setMaxEdge(180);    // mm
-ColorCut.setJointType('pins'); // 預設；'integrated'、'dovetail' 為有限制的實驗性榫位
+ColorCut.setJointType('pins'); // 預設；亦可選 'none'、'puzzle'、'integrated'、'dovetail'
+ColorCut.setPuzzleMinHeight(0); // 拼圖模式最小 Z 高度，毫米
 ColorCut.setClearance(0.4);  // 插銷孔與銷的直徑差，mm
 const result = await ColorCut.autoCut({onProgress: p => console.log(p.stage, p.current, p.total)});
 console.log(result.parts, result.joints, result.pinCount);
@@ -42,8 +43,12 @@ const zip = await ColorCut.exportAll();
 
 經授權的 Canvas bridge 可用 `source` 取得網格、`face-colors`（`rules` 同上）直接下達指派、`color-rules` 查詢、`configure` 設尺寸、`split` 切件及 `export` 取 ZIP。橋接只執行經驗證的資料命令，不會執行 AI 產生的程式碼。已有受控的 function calling 原型，仍未驗證真實 Gemini 理解用戶指令／辨識三角面，需避免將網格數據在未告知用戶下發給外部服務。Canvas 可分批讀面，但單次分析有限額，未讀到的面不會上色；大量三角面仍可能超過模型上下文，需進一步設計；僅有 API 不證明 Gemini 能準確辨認任意 STL。
 
-`setJointType("integrated")` 僅支援單軸切分及每格一件；公榫直徑為 8 mm 減公差、突出 7.6 mm，母孔直徑 8 mm、深 8 mm。不支援的切分會拒絕；檢查尺寸、組裝位置體積交疊，以及沿正軸由遠到近、按格仔由小至大的指定順序直線插入時榫位掃掠空間（容許 0.000001 mm³ 數值誤差）。立方體及各軸取樣插入已測；非一般裝配路徑規劃，不保證強度或實印配合。`getParts()` 包含 `jointType`、`connectorCount`，`pinCount` 只計獨立插銷。Canvas bridge `configure` 可選 `jointType`，省略時為 `pins`。MCP 亦可選擇公母榫，受相同限制。
+`setJointType("integrated")` 可支援多軸及同格多件；公榫直徑 8 mm 減公差、突出 7.6 mm，母孔直徑 8 mm、深 8 mm，檢查尺寸及組裝位置碰撞。只有單軸且每格一件檢查指定理想直線插入；其他情況 `getParts().insertionChecked` 為 false、裝配路徑未驗證，可能無法組裝，必須檢查及測印。`pinCount` 只計獨立插銷。
 
 `exportAll({autoOrient:true})` 依候選底面旋轉匯出（無候選面保留原方向），不修改 session 幾何或預覽；`transforms.json` 記錄每件的 column-major 旋轉矩陣與旋轉後最小座標，還原公式為 `original = inverse(rotationColumnMajor) * (exported + rotatedMin)`，以 mm 計並受浮點誤差影響。Canvas bridge `export` 可選 boolean `autoOrient`。候選底面僅為軸向實心重心啟發式，非穩定或可打印保證。MCP 亦可選擇旋轉擺位。
 
 `setJointType("dovetail")` 僅允許完整實心長方體沿單一軸切兩件，其他維度至少 25 mm 且含榫零件須符合上限。其槽寬額外增加 clearance，深度額外增加 clearance/2；滑動方向為 `joints[].slideAxis` 的正方向移入。會檢查理想位置及滑動掃掠，開放式滑軌無鎖止，未驗證強度、打印支撐及實際裝配。Canvas bridge 的 `configure` 亦可設定 `dovetail`；MCP 亦可選擇此榫型，受相同限制。
+
+## 無接合件與垂直拼圖
+
+`setJointType("none")` 不開孔，直接切件。`setJointType("puzzle")` 按 XY 邊界垂直切穿模型，無需底板；`setPuzzleMinHeight(mm)` 設定輸入縮放後的最低 Z 高度，預設 0。現有 clearance 控制拼圖輪廓間名義切縫：各側向內偏移一半；Z 超過打印機尺寸會水平分層，層與層須自行固定。不規則模型不保證所有位置形成互扣或可按順序組裝；請先檢查及測印。Canvas bridge 和 MCP 暫未新增這兩個選項。

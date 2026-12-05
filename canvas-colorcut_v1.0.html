@@ -17,7 +17,7 @@ body{font:16px/1.6 system-ui,sans-serif;margin:0;background:#f4f8f5;color:#193b2
 <p id="connection" role="status">未連接。</p><iframe id="engine" title="ColorCut 工具" hidden></iframe></section>
 <section class="card"><h2>2. 告訴 Gemini</h2><label for="prompt">配色或切件要求</label><textarea id="prompt" maxlength="2000" placeholder="例如：草帽黃色，衣服藍色；模型 600 mm，打印機 180 mm"></textarea>
 <button id="oneclick" type="button" disabled>一鍵 AI 配色、切件及準備 ZIP</button><button id="cancel-batches" type="button" disabled hidden>停止分批分析</button><p>一鍵操作會分批將最多 100,000 面的頂點和取樣圖送至 Gemini；每批最多 500 面，可能需要很多次請求及較長時間。分析期間可停止，所有批次成功後才套用配色、切件及準備下載；不確定的面可維持原色，仍須核對預覽與結果。</p><p id="oneclick-status" role="status" aria-live="polite"></p><button id="suggest" type="button" disabled>重新分析並取代配色</button><button id="append" type="button" disabled>再分析並追加配色</button><p>追加時保留未涉及的既有配色；新指派會覆蓋同一面舊顏色。每次均獨立分析，可能重讀或遺漏。分析失敗時保留原配色；若套用時連線逾時，狀態可能不明，請核對後重新切件。</p><p id="status" role="status" aria-live="polite">等待工具連線。</p><div id="mesh-views" class="mesh-views" hidden></div><p id="mesh-views-note" hidden>以來源網格抽樣繪製的示意圖，可能有缺面或遮擋；不是精確渲染。圖像會送至 Gemini。</p><pre id="proposal" hidden></pre></section>
-<section class="card"><h2>3. 切件及下載</h2><div class="grid"><label>模型最長邊 mm<input id="target" type="number" min="1" max="5000" value="600"></label><label>打印機最大邊長 mm<input id="edge" type="number" min="30" max="5000" value="180"></label><label>接合公差 mm（燕尾為槽額外闊度）<input id="clearance" type="number" min="0" max="1" step="0.05" value="0.4"></label><label>接合方式<select id="joint-type"><option value="pins">分離式插銷</option><option value="integrated">公母圓柱榫（實驗）</option><option value="dovetail">燕尾滑榫（實驗：只限完整長方體兩件）</option></select></label></div><label><input id="auto-orient" type="checkbox" style="width:auto"> 匯出時按候選底面擺位（預覽不旋轉，請在 slicer 檢查）</label><p>公母榫限單方向、每格一件；燕尾滑榫限完整實心長方體、單方向切兩件。兩者仍須先測印。</p>
+<section class="card"><h2>3. 切件及下載</h2><div class="grid"><label>模型最長邊 mm<input id="target" type="number" min="1" max="5000" value="600"></label><label>打印機最大邊長 mm<input id="edge" type="number" min="30" max="5000" value="180"></label><label>接合公差 mm（燕尾為槽額外闊度）<input id="clearance" type="number" min="0" max="1" step="0.05" value="0.4"></label><label>接合方式<select id="joint-type"><option value="pins">分離式插銷</option><option value="integrated">公母圓柱榫（實驗）</option><option value="dovetail">燕尾滑榫（實驗：只限完整長方體兩件）</option></select></label></div><label><input id="auto-orient" type="checkbox" style="width:auto"> 匯出時按候選底面擺位（預覽不旋轉，請在 slicer 檢查）</label><p>公母榫多方向或同格多件的裝配路徑未驗證，可能無法組裝；燕尾滑榫限完整長方體、單方向切兩件。請先測印。</p>
 <p>亦可讓 Gemini 按上面的要求設定尺寸並指揮切件及準備 ZIP。此操作會向 Gemini 傳送要求、目前設定、模型尺寸及切件摘要，不會傳送 ZIP。請核對結果及實物測印。</p><button id="command" type="button" disabled>讓 Gemini 指揮切件及準備 ZIP</button><a id="prepared-export" hidden download="colorcut-parts.zip">下載 Gemini 準備的 ZIP ↓</a><p id="command-status" role="status" aria-live="polite"></p><button id="cut" type="button" disabled>切件（可不經 AI 上色）</button><button id="download" type="button" disabled>下載 ZIP</button><p id="cut-status" role="status">尚未切件。先測印，不保證裝配強度。</p></section>
 </main><footer>© SCOUT SYSTEM · ColorCut × Gemini Canvas v1.0</footer>
 <script>
@@ -339,10 +339,10 @@ async function runCommand(keepBusy=false){
       }else if(call.name==='split_model'){
         if(!configured||split)throw Error('請先設定，且每次指揮只可切件一次。');
         const cut=await request('split');if(session!==startingSession)return;
-        if(cut.previewError){hasCut=true;split=true;$('cut-status').textContent='切件已完成，但預覽未能更新；請檢查後才下載。';throw Error('切件已完成但預覽未能更新，已停止自動準備 ZIP。');}
+        if(cut?.previewError){hasCut=true;split=true;$('cut-status').textContent='切件已完成，但預覽未能更新；請檢查後才下載。';throw Error('切件已完成但預覽未能更新，已停止自動準備 ZIP。');}
         if(!cut||!Array.isArray(cut.parts)||!Array.isArray(cut.joints)||!Number.isSafeInteger(cut.pinCount))throw Error('切件結果無效。');
-        split=true;hasCut=true;$('cut-status').textContent=`切件完成：${cut.parts.length} 件、${cut.pinCount} 枝獨立插銷。請先測印。`;
-        result={partCount:cut.parts.length,jointCount:cut.joints.length,pinCount:cut.pinCount,jointType:cut.jointType};
+        split=true;hasCut=true;$('cut-status').textContent=cut.jointType==='integrated'&&!cut.insertionChecked?'切件已完成，但多方向或同格多件的公母榫裝配路徑未驗證，可能無法組裝。':`切件完成：${cut.parts.length} 件、${cut.pinCount} 枝獨立插銷。請先測印。`;
+        result={partCount:cut.parts.length,jointCount:cut.joints.length,pinCount:cut.pinCount,jointType:cut.jointType,insertionChecked:cut.insertionChecked};
       }else if(call.name==='prepare_export'){
         if(!split||prepared||typeof args.autoOrient!=='boolean')throw Error('須先成功切件，並提供有效的擺位設定。');
         const output=await request('export',{autoOrient:args.autoOrient});if(session!==startingSession)return;
@@ -376,7 +376,7 @@ $('cut').onclick=async()=>{
   $('oneclick-status').textContent='';
   const target=Number($('target').value),maxEdge=Number($('edge').value),clearance=Number($('clearance').value);
   if(!$('target').value||!$('edge').value||!$('clearance').value||!Number.isFinite(target)||target<=0||target>5000||!Number.isFinite(maxEdge)||maxEdge<30||maxEdge>5000||!Number.isFinite(clearance)||clearance<0||clearance>1){$('cut-status').textContent='尺寸或公差無效。';return;}
-  setBusy(true);clearPrepared();hasCut=false;try{await request('configure',{target,maxEdge,clearance,jointType:$('joint-type').value});const result=await request('split');hasCut=true;$('cut-status').textContent=result.previewError?'切件已完成，但預覽未能更新；下載前請檢查工具畫面。':`切件完成：${result.parts.length} 件、${result.pinCount} 枝獨立插銷。請先測印。`;}catch(e){$('cut-status').textContent='切件失敗：'+e.message;}finally{setBusy(false);}
+  setBusy(true);clearPrepared();hasCut=false;try{await request('configure',{target,maxEdge,clearance,jointType:$('joint-type').value});const result=await request('split');hasCut=true;$('cut-status').textContent=result.previewError?'切件已完成，但預覽未能更新；下載前請檢查工具畫面。':result.jointType==='integrated'&&!result.insertionChecked?'切件已完成，但多方向或同格多件的公母榫裝配路徑未驗證，可能無法組裝。':`切件完成：${result.parts.length} 件、${result.pinCount} 枝獨立插銷。請先測印。`;}catch(e){$('cut-status').textContent='切件失敗：'+e.message;}finally{setBusy(false);}
 };
 for(const id of ['target','edge','clearance','joint-type'])$(id).addEventListener('input',()=>{$('oneclick-status').textContent='';clearPrepared();hasCut=false;$('cut-status').textContent='設定已改，請重新切件。';setBusy(busy);});
 $('auto-orient').addEventListener('change',()=>{$('oneclick-status').textContent='';clearPrepared();});
