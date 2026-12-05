@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {splitLocalSTL} from './local-split.js';
 
 const root=process.env.COLORCUT_ROOT||process.cwd();
-const server=new McpServer({name:'colorcut-local',version:'1.1.0'});
+const server=new McpServer({name:'colorcut-local',version:'1.2.0'});
 let busy=false;
 server.registerTool('split_stl',{
   title:'Split a local STL into printable parts',

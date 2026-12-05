@@ -28,12 +28,12 @@ export async function splitLocalSTL(rootDir,{input,output,target,maxEdge,clearan
     const prepared=solidFromGeometry(M,source,target);solid=prepared.solid;
     result=cutModel(M,solid,prepared.size,maxEdge,()=>{},{jointType,clearance});
     for(const part of result.parts){const centroid=solidCentroid(part.solid);exportParts.push({idx:part.idx,component:part.component,geometry:toGeometry(part.solid),centroid,placement:suggestPlacement(part.solid,centroid),colors:null});}
-    const blob=await createArchive(exportParts,result.joints,result.jointCount,clearance,jointType,{autoOrient});
+    const blob=await createArchive(exportParts,result.joints,result.jointCount,clearance,jointType,{autoOrient,insertionChecked:result.insertionChecked===true});
     // Exclusive creation protects existing files; a failed write removes only
     // the file this process created. This is not an OS sandbox against races.
     const file=await open(dest,'wx');
     try{await file.writeFile(new Uint8Array(await blob.arrayBuffer()));await file.close();}
     catch(error){await file.close().catch(()=>{});await unlink(dest).catch(()=>{});throw error;}
-    return {output:path.relative(root,dest),partCount:result.parts.length,pinCount:result.jointCount,jointCount:result.joints.length,connectorCount:result.connectorCount,jointType,autoOrient};
+    return {output:path.relative(root,dest),partCount:result.parts.length,pinCount:result.jointCount,jointCount:result.joints.length,connectorCount:result.connectorCount,jointType,autoOrient,insertionChecked:result.insertionChecked===true};
   } finally {source.dispose();solid?.delete();if(result)for(const p of result.parts)p.solid.delete();for(const p of exportParts)p.geometry.dispose();}
 }

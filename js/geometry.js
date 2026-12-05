@@ -122,17 +122,81 @@ export function cutCuboidDovetail(M, solid, size, maxEdge, clearance, onProgress
   }catch(error){for(const p of pieces)p.solid.delete();throw error;}
 }
 
-/** Cut into printable connected components, requiring at least two safely placed holes per
- * separate mating region. Larger regions receive up to four when space allows. Fail rather than exporting disconnected or unpinned parts. */
+// Pick a tab position using material on both sides of the seam. This is a
+// geometric placement heuristic, not a guarantee of fit or interlocking.
+export function choosePuzzleTab(M,solid,axis,plane,start,length,depth,height){
+  const along=1-axis,dimensions=[0,0,height];dimensions[axis]=depth;dimensions[along]=length*0.4;
+  let best=0.5,bestScore=0;
+  for(const fraction of [0.5,0.375,0.625]){
+    const volumes=[];
+    for(const side of [-1,1]){
+      const pos=[0,0,0];pos[axis]=plane+(side<0?-depth:0);pos[along]=start+length*(fraction-0.2);
+      const block=M.Manifold.cube(dimensions),probe=block.translate(pos);block.delete();
+      const intersection=solid.intersect(probe);probe.delete();
+      try{const volume=intersection.volume();if(!Number.isFinite(volume))throw Error('未能計算拼圖接縫。');volumes.push(volume);}finally{intersection.delete();}
+    }
+    const score=Math.min(...volumes);
+    if(score>bestScore+1e-6){bestScore=score;best=fraction;}
+  }
+  return {fraction:best,score:bestScore};
+}
+
+// Vertical XY jigsaw seams through the actual solid. Identical shared edge
+// polylines partition space; optional contour clearance removes seam material. This does not
+// assume a rectangular model or base; some irregular intersections may not lock.
+export function cutPuzzle(M,solid,size,maxEdge,minHeight=0,onProgress=()=>{},clearance=0){
+  if(!Number.isFinite(clearance)||clearance<0||clearance>1)throw Error('接合方式或公差無效。');
+  if(!Number.isFinite(minHeight)||minHeight<0||minHeight>5000)throw Error('拼圖最小高度無效。');
+  if(size[2]<minHeight)throw Error('模型 Z 高度低於設定的拼圖最小高度。');
+  const counts=[0,1].map(i=>size[i]<=maxEdge+1e-7?1:Math.ceil(size[i]/(maxEdge/1.18)));counts.push(Math.ceil(size[2]/maxEdge));
+  if(counts[0]*counts[1]*counts[2]>125)throw Error('格仔超過 125 格，請增加打印機尺寸或縮小模型。');
+  const w=size[0]/counts[0],h=size[1]/counts[1],parts=[],tabPositions=new Map();
+  const edge=(axis,fixed,start,length,internal,key)=>{
+    const pt=(t,offset)=>axis===0?[start+length*t,fixed+offset]:[fixed+offset,start+length*t];
+    const depth=internal?Math.min(length*0.14,(axis===0?h:w)*0.14):0;
+    if(!depth)return [pt(0,0),pt(1,0)];
+    if(!tabPositions.has(key))tabPositions.set(key,choosePuzzleTab(M,solid,1-axis,fixed,start,length,depth,size[2]));
+    const center=tabPositions.get(key).fraction;
+    return [pt(0,0),pt(center-.15,0),pt(center-.20,depth),pt(center+.20,depth),pt(center+.15,0),pt(1,0)];
+  };
+  try{
+    for(let z=0;z<counts[2];z++)for(let y=0;y<counts[1];y++)for(let x=0;x<counts[0];x++){
+      // Extend only exterior mask boundaries beyond the model so inward
+      // offset creates clearance on seams without trimming the outer shape.
+      const extra=clearance?clearance+1:0,x0=x*w-(x===0?extra:0),x1=(x+1)*w+(x===counts[0]-1?extra:0),y0=y*h-(y===0?extra:0),y1=(y+1)*h+(y===counts[1]-1?extra:0),cw=x1-x0,ch=y1-y0;
+      const bottom=edge(0,y0,x0,cw,y>0,`h:${x},${y}`),right=edge(1,x1,y0,ch,x<counts[0]-1,`v:${x+1},${y}`);
+      const top=edge(0,y1,x0,cw,y<counts[1]-1,`h:${x},${y+1}`).reverse(),left=edge(1,x0,y0,ch,x>0,`v:${x},${y}`).reverse();
+      const polygon=[...bottom.slice(0,-1),...right.slice(0,-1),...top.slice(0,-1),...left.slice(0,-1)];
+      const cross=M.CrossSection.ofPolygons([polygon]);let shrunk;
+      const layerHeight=size[2]/counts[2];
+      try{shrunk=clearance?cross.offset(-clearance/2):cross;const rawMask=M.Manifold.extrude(shrunk,layerHeight);const mask=rawMask.translate([0,0,z*layerHeight]);rawMask.delete();try{var piece=solid.intersect(mask);}finally{mask.delete();}}finally{if(shrunk&&shrunk!==cross)shrunk.delete();cross.delete();}
+      try{if(!piece.isEmpty()&&piece.volume()>=1e-6){
+        const fragments=piece.decompose();let component=0;
+        for(let i=0;i<fragments.length;i++){
+          const fragment=fragments[i];
+          try{if(fragment.isEmpty()||fragment.volume()<1e-6){fragment.delete();continue;}const bounds=fragment.boundingBox();if(bounds.max.some((v,j)=>v-bounds.min[j]>maxEdge+1e-5))throw Error('拼圖零件超出打印機尺寸。');parts.push({idx:[x,y,z],component:++component,solid:fragment,holes:0});}
+          catch(error){fragment.delete();for(const rest of fragments.slice(i+1))rest.delete();throw error;}
+        }
+      }}finally{piece.delete();}
+      onProgress({stage:'split',current:(z*counts[1]+y)*counts[0]+x+1,total:counts[0]*counts[1]*counts[2]});
+    }
+    if(!parts.length)throw Error('模型切件後沒有可匯出的實體。');
+    const puzzleUnverified=[...tabPositions.values()].filter(t=>t.score<1e-6).length;
+    return {parts,joints:[],jointCount:0,connectorCount:0,counts,jointType:'puzzle',puzzleUnverified};
+  }catch(e){for(const part of parts)part.solid.delete();throw e;}
+}
+
+/** Cut into printable connected components. Safely placed round connectors use
+ * two to four per mating region where possible, or one with an explicit warning. Fail rather than exporting disconnected or unpinned parts. */
 export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options = {}) {
   const jointType=options.jointType??'pins',clearance=options.clearance??0.4;
-  if(!['pins','integrated','dovetail'].includes(jointType)||!Number.isFinite(clearance)||clearance<0||clearance>1)throw Error('接合方式或公差無效。');
+  if(!['pins','none','puzzle','integrated','dovetail'].includes(jointType)||!Number.isFinite(clearance)||clearance<0||clearance>1)throw Error('接合方式或公差無效。');
   if (!Number.isFinite(maxEdge) || maxEdge < 30 || maxEdge > 5000) throw Error('打印機最大邊長必須介乎 30 至 5000 mm。');
+  if(jointType==='puzzle')return cutPuzzle(M,solid,size,maxEdge,options.puzzleMinHeight??0,onProgress,clearance);
   if(jointType==='dovetail')return cutCuboidDovetail(M,solid,size,maxEdge,clearance,onProgress);
   const protrusion=7.6;
   // Reserve space for positive-direction protrusions on split axes.
   const counts=size.map(n=>n<=maxEdge+1e-7?1:Math.max(1,Math.ceil((n-1e-7)/(jointType==='integrated'?maxEdge-protrusion:maxEdge))));
-  if(jointType==='integrated'&&counts.filter(n=>n>1).length>1)throw Error('公母榫暫只支援單一切分方向，請改用分離式插銷或調整尺寸。');
   const cellCount=counts.reduce((a,b)=>a*b,1);
   if (cellCount>125) throw Error('格仔超過 125 格，請增加打印機尺寸或縮小模型。');
   const width=size.map((n,i)=>n/counts[i]);
@@ -156,6 +220,7 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
       if(cellDone===cellCount || cellDone%4===0)onProgress({stage:'split',current:cellDone,total:cellCount});
     }
     if(!parts.length) throw Error('模型切件後沒有可匯出的實體。');
+    if(jointType==='none')return {parts,jointCount:0,connectorCount:0,counts,joints:[],jointType};
     // Checking the graph stops exports that contain isolated pieces.
     const graph=new Map(parts.map(p=>[p,new Set()]));
     let jointCount=0, connectorCount=0, checked=0;
@@ -184,7 +249,7 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
           // This is a placement heuristic, not a structural-strength guarantee.
           const area=region.volume()/0.1;
           const desired=area>=30000 ? 4 : area>=10000 ? 3 : 2;
-          let pair=null;
+          let pair=null,fallback=null;
           // Retry with a finer grid if sparse sampling missed a narrow cut face.
           for(const steps of [8,16]) {
             const candidates=[];
@@ -203,6 +268,7 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
               const ratio=(ia.volume()+ib.volume())/probe.volume();ia.delete();ib.delete();probe.delete();
               if(ratio>0.9999)candidates.push(c);
             }
+            if(candidates.length){const mid=other.map(k=>(bounds.min[k]+bounds.max[k])/2);fallback=candidates.reduce((a,c)=>Math.hypot(c[other[0]]-mid[0],c[other[1]]-mid[1])<Math.hypot(a[other[0]]-mid[0],a[other[1]]-mid[1])?c:a);}
             let best=0;
             for(let i=0;i<candidates.length;i++) for(let j=i+1;j<candidates.length;j++) {
               const c=candidates[i],d=candidates[j],dist=Math.hypot(c[other[0]]-d[other[0]],c[other[1]]-d[other[1]]);
@@ -223,7 +289,10 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
             }
             pair=null;
           }
-          if(!pair) throw Error('有切口放唔落兩個插銷窿，已停止匯出。請調整尺寸或先修整模型；暫不支援薄壁及細小切面。');
+          // A single safely contained connector is weaker and can rotate.
+          // UI and archive must explicitly warn users to secure it.
+          if(!pair&&fallback)pair=[fallback];
+          if(!pair) throw Error('有切口放唔落安全的插銷窿，已停止匯出。請調整尺寸或改用不加接合件；薄壁及細小切面可能無法安全開孔。');
           for(const c of pair) {
             if(jointType==='integrated') {
               // Peg grows from the lower-index part into a socket on its neighbour.
@@ -280,8 +349,10 @@ export function cutModel(M, solid, size, maxEdge, onProgress = () => {}, options
       while(pending.length){for(const next of graph.get(pending.pop()))if(!visited.has(next)){visited.add(next);pending.push(next);}}
       if(visited.size!==parts.length) throw Error('有切件未能找到可連接的切口，已停止匯出。請先檢查模型是否有分離的實體，或調整尺寸再試。');
     }
-    if(jointType==='integrated')assertIntegratedInsertionPath(M,parts,joints,clearance);
-    return {parts, jointCount, connectorCount, counts, joints, jointType};
+    const uniqueCells=new Set(parts.map(p=>p.idx.join(','))).size===parts.length;
+    const insertionChecked=jointType==='integrated'&&counts.filter(n=>n>1).length<=1&&uniqueCells;
+    if(insertionChecked)assertIntegratedInsertionPath(M,parts,joints,clearance);
+    return {parts,jointCount,connectorCount,counts,joints,jointType,insertionChecked};
   } catch (error) {for(const p of parts)p.solid.delete();throw error;}
 }
 

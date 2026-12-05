@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'manifold-3d';
-import {cutModel,solidFromGeometry,toGeometry,solidCentroid,suggestPlacement,assertNoPartIntersections,assertIntegratedInsertionPath} from '../js/geometry.js';
+import {cutModel,solidFromGeometry,toGeometry,solidCentroid,suggestPlacement,assertNoPartIntersections,assertIntegratedInsertionPath,choosePuzzleTab} from '../js/geometry.js';
 import * as THREE from 'three';
 const M=await Module(); M.setup();
 test('600 mm cube fits 180 mm limit and adapts holes to large interfaces',()=>{
@@ -89,7 +89,7 @@ test('placement candidate uses a real planar supporting face, otherwise returns 
 test('integrated pegs fit printer dimensions and do not intersect mating parts',()=>{
   for(let axis=0;axis<3;axis++){
     const size=[40,40,40];size[axis]=100;const cube=M.Manifold.cube(size);
-    const r=cutModel(M,cube,size,60,()=>{},{jointType:'integrated',clearance:0.4});
+    const r=cutModel(M,cube,size,60,()=>{},{jointType:'integrated',clearance:0.4});assert.equal(r.insertionChecked,true);
     assert.equal(r.parts.length,2);assert.equal(r.jointCount,0);assert.equal(r.connectorCount,2);
     assert.equal(r.joints[0].type,'integrated');
     for(const p of r.parts){const box=p.solid.boundingBox();for(let i=0;i<3;i++)assert.ok(box.max[i]-box.min[i]<=60.0001);}
@@ -105,10 +105,9 @@ test('integrated connector reserves printer space for protrusions',()=>{
   assert.equal(r.parts.length,3);assert.equal(r.counts[0],3);for(const p of r.parts){const b=p.solid.boundingBox();assert.ok(b.max[0]-b.min[0]<=180);p.solid.delete();}cube.delete();
 });
 
-test('integrated option refuses splits on multiple axes rather than claiming they assemble',()=>{
-  const solid=M.Manifold.cube([100,100,100]);
-  assert.throws(()=>cutModel(M,solid,[100,100,100],60,()=>{},{jointType:'integrated',clearance:0.4}),/單一切分方向/);
-  solid.delete();
+test('multi-axis integrated pegs fit in assembled pose but do not claim a checked insertion path',()=>{
+  const solid=M.Manifold.cube([100,100,100]);const r=cutModel(M,solid,[100,100,100],60,()=>{},{jointType:'integrated',clearance:0.4});
+  assert.equal(r.parts.length,8);assert.equal(r.insertionChecked,false);assert.ok(r.joints.some(j=>j.axis===0)&&r.joints.some(j=>j.axis===1)&&r.joints.some(j=>j.axis===2));assertNoPartIntersections(r.parts);for(const p of r.parts){const b=p.solid.boundingBox();assert.ok(b.max.every((v,i)=>v-b.min[i]<=60.0001));p.solid.delete();}solid.delete();
 });
 
 
@@ -120,9 +119,9 @@ test('assembled collision validation rejects overlapping pieces but allows touch
   for(const m of [a,raw,touching,colliding,apart])m.delete();
 });
 
-test('integrated option rejects a multi-component U-shaped cell',()=>{
+test('integrated U-shaped model with multi-component cells exposes unchecked insertion',()=>{
   const a=M.Manifold.cube([240,25,40]),base=M.Manifold.cube([240,25,40]),b=base.translate([0,75,0]),bridge=M.Manifold.cube([30,100,40]),ab=a.add(b),shape=ab.add(bridge);
-  assert.throws(()=>cutModel(M,shape,[240,100,40],140,()=>{},{jointType:'integrated',clearance:0.4}),/同一格有多件/);
+  const r=cutModel(M,shape,[240,100,40],140,()=>{},{jointType:'integrated',clearance:0.4});assert.equal(r.parts.length,3);assert.equal(r.insertionChecked,false);assertNoPartIntersections(r.parts);for(const p of r.parts)p.solid.delete();
   for(const m of [a,base,b,bridge,ab,shape])m.delete();
 });
 
@@ -178,4 +177,34 @@ test('invalid mesh coordinates, malformed triangles and indexes fail before soli
  const indexed=new THREE.BoxGeometry(10,10,10);indexed.index.setX(0,999);assert.throws(()=>solidFromGeometry(M,indexed,100),/索引無效/);indexed.dispose();
  const tooLarge=new THREE.BoxGeometry(10,10,10);tooLarge.attributes.position.setX(0,3e38);tooLarge.attributes.position.setX(1,-3e38);assert.throws(()=>solidFromGeometry(M,tooLarge,100),/尺寸無效/);tooLarge.dispose();
  const ok=new THREE.BoxGeometry(10,10,10);assert.throws(()=>solidFromGeometry(M,ok,100,['#FFFFFF']),/顏色資料/);ok.dispose();
+});
+
+test('no connectors exports thin and disconnected cut components without pin restrictions',()=>{
+ const s=M.Manifold.cube([100,8,8]);const r=cutModel(M,s,[100,8,8],50,()=>{},{jointType:'none'});assert.equal(r.parts.length,2);assert.equal(r.jointCount,0);assert.equal(r.joints.length,0);assert.ok(Math.abs(r.parts.reduce((a,p)=>a+p.solid.volume(),0)-s.volume())<1e-5);for(const p of r.parts)p.solid.delete();s.delete();
+});
+test('vertical puzzle cuts interlock within bed, preserve volume, support relief and optional minimum height',()=>{
+ const base=M.Manifold.cube([100,100,12]),hillRaw=M.Manifold.sphere(22,24),hill=hillRaw.translate([50,50,22]);hillRaw.delete();const solid=base.add(hill);base.delete();hill.delete();const size=[100,100,44];
+ assert.throws(()=>cutModel(M,solid,size,60,()=>{},{jointType:'puzzle',puzzleMinHeight:45}),/高度/);
+ const result=cutModel(M,solid,size,60,()=>{},{jointType:'puzzle',clearance:0});assert.equal(result.parts.length,4);assert.equal(result.jointCount,0);assert.ok(Math.abs(result.parts.reduce((n,p)=>n+p.solid.volume(),0)-solid.volume())<0.05);
+ for(const p of result.parts){const b=p.solid.boundingBox();assert.ok(b.max.every((v,i)=>v-b.min[i]<=60.00001));}assertNoPartIntersections(result.parts);assert.ok(result.parts[0].solid.boundingBox().max[0]>50);for(const p of result.parts)p.solid.delete();const spaced=cutModel(M,solid,size,60,()=>{},{jointType:'puzzle',clearance:0.4});assert.equal(spaced.parts.length,4);assert.ok(spaced.parts.reduce((n,p)=>n+p.solid.volume(),0)<solid.volume());assertNoPartIntersections(spaced.parts);for(const p of spaced.parts)p.solid.delete();solid.delete();
+});
+
+test('small solid seam can fall back to a safely contained single separate pin',()=>{
+ const solid=M.Manifold.cube([100,20,20]),r=cutModel(M,solid,[100,20,20],60);assert.equal(r.parts.length,2);assert.equal(r.jointCount,1);assert.equal(r.joints[0].centers.length,1);for(const p of r.parts)p.solid.delete();solid.delete();
+});
+
+test('tall irregular model receives vertical puzzle cuts and printable horizontal layers',()=>{
+ const body=M.Manifold.cube([100,100,100]),r=cutModel(M,body,[100,100,100],60,()=>{},{jointType:'puzzle',clearance:0});assert.equal(r.parts.length,8);assert.deepEqual(r.counts,[2,2,2]);assert.ok(Math.abs(r.parts.reduce((n,p)=>n+p.solid.volume(),0)-body.volume())<0.1);for(const p of r.parts){const b=p.solid.boundingBox();assert.ok(b.max.every((v,i)=>v-b.min[i]<=60.0001));p.solid.delete();}body.delete();
+});
+
+test('puzzle cuts preserve an irregular solid without requiring a flat base',()=>{
+ const raw=M.Manifold.sphere(45,24),solid=raw.translate([45,45,45]);raw.delete();const r=cutModel(M,solid,[90,90,90],60,()=>{},{jointType:'puzzle',clearance:0});assert.ok(r.parts.length>1);assert.ok(Math.abs(r.parts.reduce((sum,p)=>sum+p.solid.volume(),0)-solid.volume())<0.1);for(const p of r.parts){const b=p.solid.boundingBox();assert.ok(b.max.every((v,i)=>v-b.min[i]<=60.0001));p.solid.delete();}solid.delete();
+});
+
+test('small single-axis seam can use one integral round peg',()=>{
+ const solid=M.Manifold.cube([100,20,20]),r=cutModel(M,solid,[100,20,20],60,()=>{},{jointType:'integrated'});assert.equal(r.parts.length,2);assert.equal(r.connectorCount,1);assert.equal(r.joints[0].centers.length,1);assertNoPartIntersections(r.parts);for(const p of r.parts)p.solid.delete();solid.delete();
+});
+
+test('puzzle tab placement favours material on both sides rather than a fixed seam midpoint',()=>{
+ const foot=M.Manifold.cube([100,40,20]),stem=M.Manifold.cube([20,100,20]),solid=foot.add(stem);foot.delete();stem.delete();const result=choosePuzzleTab(M,solid,0,50,0,100,14,20);assert.equal(result.fraction,0.375);assert.ok(result.score>0);solid.delete();
 });
