@@ -34,3 +34,6 @@ temp/
 
 test/
 start
+# Standalone source for pasting into Gemini Canvas; not a production route.
+canvas-gemini-probe_v1.0.html
+canvas-colorcut_v1.0.html
