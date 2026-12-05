@@ -30,3 +30,14 @@ test('preview failures are reported without falsely claiming a completed mutatio
  for(const type of ['face-colors','reset-colors','split']){await handler({source:parent,origin:'https://trusted.example',data:{channel:'scout.colorcut',version:1,session:'session',id:type,type,rules:[]}});assert.equal(sent.at(-1).type,'result');assert.equal(sent.at(-1).result.previewError,true);}
  assert.equal(sent.find(m=>m.id==='face-colors').result.faceCount,2);assert.equal(sent.find(m=>m.id==='split').result.pinCount,2);bridge.close();delete globalThis.window;
 });
+
+test('model info and cut plane commands are origin scoped, validated and copied',async()=>{
+ let handler;globalThis.window={addEventListener:(t,h)=>{handler=h;},removeEventListener:()=>{}};
+ const sent=[],parent={postMessage:m=>sent.push(m)},sets=[],api={getModelInfo:()=>({scale:2,sourceBounds:{min:[1,2,3],max:[51,42,33]}}),setCutPlanes:p=>sets.push(p),cancel:()=>{},dispose:()=>{}};
+ const bridge=createCanvasBridge({api,parent,origin:'https://trusted.example',session:'s'});
+ const call=async(type,data={})=>handler({source:parent,origin:'https://trusted.example',data:{channel:'scout.colorcut',version:1,session:'s',id:type,type,...data}});
+ await call('model-info');assert.equal(sent.at(-1).result.scale,2);
+ for(const planes of [[[30,20],[],[]],[[NaN],[],[]],[[1]],[[0],[],[]]]){await call('cut-planes',{planes});assert.equal(sent.at(-1).type,'error');}
+ assert.equal(sets.length,0);const planes=[[40],[],[]];await call('cut-planes',{planes});assert.equal(sent.at(-1).type,'result');planes[0][0]=99;assert.equal(sets[0][0][0],40);
+ await call('cut-planes',{planes:null});assert.equal(sets[1],null);bridge.close();delete globalThis.window;
+});
