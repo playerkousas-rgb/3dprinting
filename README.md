@@ -1,4 +1,4 @@
-# ColorCut v1.2
+# ColorCut v1.3
 
 瀏覽器內的大模型切件工具：讓不懂手動切件的用戶載入模型、設定尺寸後，自動分件並加插銷位，供打印後組裝。STL 是核心輸入；第一階段顏色只輔助分件和預覽，不需先正確上色。
 
@@ -43,7 +43,7 @@
 
 ## 開發
 
-`npm ci --include=dev`，`npm run dev`（開發預覽不啟用入口閘門）；`npm run check` 跑幾何測試；`npm run build` 建置至 dist。`npm run test:browser` 需要可用的 Chromium 系統程式庫。`index_v1.2.html` 是版號來源，`sync-index.mjs` 產生 `index.html` 及 gate 的同步副本。
+`npm ci --include=dev`，`npm run dev`（開發預覽不啟用入口閘門）；`npm run check` 跑幾何測試；`npm run build` 建置至 dist。`npm run test:browser` 需要可用的 Chromium 系統程式庫。`index_v1.3.html` 是版號來源，`sync-index.mjs` 產生 `index.html` 及 gate 的同步副本。
 
 Three.js（MIT）、Manifold（Apache-2.0）、JSZip（MIT／GPL-3.0-or-later）各依其上游授權。入口 gate 來自 playerkousas-rgb/readme 的 `templates/vercel/store_gate_v1.0.js`。
 
