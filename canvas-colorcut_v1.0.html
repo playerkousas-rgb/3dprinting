@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="copyright" content="© SCOUT SYSTEM"><meta name="app-version" content="v1.0">
+<title>ColorCut × Gemini Canvas v1.0</title>
+<style>
+body{font:16px/1.6 system-ui,sans-serif;margin:0;background:#f4f8f5;color:#193b2d}main{max-width:1000px;margin:auto;padding:20px}h1{font-size:1.5rem}.card{background:#fff;border:1px solid #d4e3d9;border-radius:10px;padding:16px;margin:16px 0}.warn{background:#fff6dd}label{display:block;font-weight:700;margin-top:10px}input,textarea{box-sizing:border-box;width:100%;font:inherit;padding:8px}textarea{min-height:90px}select{box-sizing:border-box;width:100%;font:inherit;padding:8px}button{font:inherit;padding:9px 14px;margin:8px 6px 0 0;border:1px solid #245c4b;border-radius:6px;background:#245c4b;color:white;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}#prepared-export{display:inline-block;margin:8px;padding:9px;color:#164d3a}#prepared-export[hidden]{display:none}.mesh-views{display:flex;gap:10px;flex-wrap:wrap}.mesh-views figure{margin:4px 0;font-size:.8rem}.mesh-views img{display:block;width:150px;max-width:100%;height:auto;border:1px solid #c4d8cc}iframe{display:block;width:100%;height:700px;border:1px solid #c4d8cc;border-radius:8px;margin-top:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;background:#f4f8f5;padding:12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}footer{padding:15px;text-align:center;font-size:13px}
+</style>
+</head>
+<body><main>
+<h1>ColorCut × Gemini Canvas</h1>
+<p class="card warn">測試版：Gemini 按你的要求分析 STL 三角面及提出配色，ColorCut 驗證並執行。請在下方工具畫面檢查配色預覽；Gemini 可分批查詢頂點；每次分析最多讀取 10,000 面；可多次追加分析，但 Gemini 可能重讀及漏掉部分面，不代表整個模型已分析。未證實能準確辨認角色部位。在下方選擇 STL 會分享給此 Canvas；按「請 Gemini 分析」會將要求、模型的取樣多角度圖像及 Gemini 查詢到的頂點送至 Gemini。若不想分享，請勿選檔或按分析。</p>
+<section class="card"><h2>1. 連接 ColorCut</h2>
+<label for="app-url">已部署的 ColorCut 網址（只輸入你信任的來源）</label><input id="app-url" type="url" placeholder="https://你的 ColorCut 網址/">
+<button id="connect" type="button">開啟工具</button><p>在下方工具選擇 STL 後會自動連線並分享模型。正式入口及 Gemini Canvas 是否容許嵌入仍須實測。</p>
+<p id="connection" role="status">未連接。</p><iframe id="engine" title="ColorCut 工具" hidden></iframe></section>
+<section class="card"><h2>2. 告訴 Gemini</h2><label for="prompt">配色或切件要求</label><textarea id="prompt" maxlength="2000" placeholder="例如：草帽黃色，衣服藍色；模型 600 mm，打印機 180 mm"></textarea>
+<button id="oneclick" type="button" disabled>一鍵 AI 配色、切件及準備 ZIP</button><button id="cancel-batches" type="button" disabled hidden>停止分批分析</button><p>一鍵操作會分批將最多 100,000 面的頂點和取樣圖送至 Gemini；每批最多 500 面，可能需要很多次請求及較長時間。分析期間可停止，所有批次成功後才套用配色、切件及準備下載；不確定的面可維持原色，仍須核對預覽與結果。</p><p id="oneclick-status" role="status" aria-live="polite"></p><button id="suggest" type="button" disabled>重新分析並取代配色</button><button id="append" type="button" disabled>再分析並追加配色</button><p>追加時保留未涉及的既有配色；新指派會覆蓋同一面舊顏色。每次均獨立分析，可能重讀或遺漏。分析失敗時保留原配色；若套用時連線逾時，狀態可能不明，請核對後重新切件。</p><p id="status" role="status" aria-live="polite">等待工具連線。</p><div id="mesh-views" class="mesh-views" hidden></div><p id="mesh-views-note" hidden>以來源網格抽樣繪製的示意圖，可能有缺面或遮擋；不是精確渲染。圖像會送至 Gemini。</p><pre id="proposal" hidden></pre></section>
+<section class="card"><h2>3. 切件及下載</h2><div class="grid"><label>模型最長邊 mm<input id="target" type="number" min="1" max="5000" value="600"></label><label>打印機最大邊長 mm<input id="edge" type="number" min="30" max="5000" value="180"></label><label>接合公差 mm（燕尾為槽額外闊度）<input id="clearance" type="number" min="0" max="1" step="0.05" value="0.4"></label><label>接合方式<select id="joint-type"><option value="pins">分離式插銷</option><option value="integrated">公母圓柱榫（實驗）</option><option value="dovetail">燕尾滑榫（實驗：只限完整長方體兩件）</option></select></label></div><label><input id="auto-orient" type="checkbox" style="width:auto"> 匯出時按候選底面擺位（預覽不旋轉，請在 slicer 檢查）</label><p>公母榫限單方向、每格一件；燕尾滑榫限完整實心長方體、單方向切兩件。兩者仍須先測印。</p>
+<p>亦可讓 Gemini 按上面的要求設定尺寸並指揮切件及準備 ZIP。此操作會向 Gemini 傳送要求、目前設定、模型尺寸及切件摘要，不會傳送 ZIP。請核對結果及實物測印。</p><button id="command" type="button" disabled>讓 Gemini 指揮切件及準備 ZIP</button><a id="prepared-export" hidden download="colorcut-parts.zip">下載 Gemini 準備的 ZIP ↓</a><p id="command-status" role="status" aria-live="polite"></p><button id="cut" type="button" disabled>切件（可不經 AI 上色）</button><button id="download" type="button" disabled>下載 ZIP</button><p id="cut-status" role="status">尚未切件。先測印，不保證裝配強度。</p></section>
+</main><footer>© SCOUT SYSTEM · ColorCut × Gemini Canvas v1.0</footer>
+<script>
+'use strict';
+const API_KEY = '';
+const APP_VERSION = 'v1.0';
+const MODEL = 'gemini-2.5-flash';
+const $=id=>document.getElementById(id);
+const frame=$('engine'), pending=new Map();
+let engineOrigin='',session='',proposal=null,faceCount=0,busy=false,cumulativeRead=new Set(),preparedUrl='',batchController=null;
+function setBusy(value){busy=value;for(const id of ['app-url','prompt','target','edge','clearance','joint-type','auto-orient'])$(id).disabled=value;$('connect').disabled=value;$('suggest').disabled=value||!session;$('oneclick').disabled=value||!session;$('command').disabled=value||!session;$('prepared-export').hidden=value||!preparedUrl;$('append').disabled=value||!session;$('cut').disabled=value||!session;$('download').disabled=value||!session||!hasCut;$('cancel-batches').hidden=!batchController;$('cancel-batches').disabled=!batchController||batchController.signal.aborted;}
+let hasCut=false;
+function clearPrepared(){if(preparedUrl){URL.revokeObjectURL(preparedUrl);$('command-status').textContent='已準備的 ZIP 已失效，請重新準備。';}preparedUrl='';$('prepared-export').removeAttribute('href');$('prepared-export').hidden=true;}
+function invalidate(){clearPrepared();$('command-status').textContent='';$('oneclick-status').textContent='';proposal=null;hasCut=false;cumulativeRead=new Set();$('mesh-views').replaceChildren();$('mesh-views').hidden=true;$('mesh-views-note').hidden=true;$('proposal').hidden=true;$('proposal').textContent='';setBusy(false);}
+function resetConnection(){if(batchController){batchController.abort();batchController=null;}for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('連線已中斷。'));}pending.clear();session='';invalidate();$('status').textContent='等待工具連線。';$('cut-status').textContent='尚未切件。先測印，不保證裝配強度。';}
+function validApp(value){
+  const u=new URL(value),local=['localhost','127.0.0.1'].includes(u.hostname);
+  if((u.protocol!=='https:'&&!(local&&u.protocol==='http:'))||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('請輸入 ColorCut 的 HTTPS 根網址。');
+  return u.origin;
+}
+$('connect').onclick=()=>{
+  try{
+    if(location.origin==='null'||!/^https?:$/.test(location.protocol))throw Error('此 Canvas 的來源無法識別，不能安全連線。');
+    const origin=validApp($('app-url').value.trim());resetConnection();engineOrigin=origin;
+    const u=new URL(origin+'/');u.searchParams.set('embed','1');u.searchParams.set('parentOrigin',location.origin);
+    frame.hidden=false;frame.src=u.href;$('connection').textContent='等待你在工具內選擇 STL；選擇後會自動分享。';
+  }catch(e){$('connection').textContent=e.message;}
+};
+window.addEventListener('message',event=>{
+  if(event.source!==frame.contentWindow||event.origin!==engineOrigin)return;
+  const d=event.data;if(!d||d.channel!=='scout.colorcut'||d.version!==1)return;
+  if(d.type==='ready'&&typeof d.session==='string'&&d.session.length>0){resetConnection();session=d.session;$('connection').textContent='工具已連線；模型已分享給此 Canvas。';$('status').textContent='請輸入配色要求。';setBusy(false);return;}
+  if(!session||d.session!==session)return;
+  if(d.type==='closed'){resetConnection();$('connection').textContent='工具連線已中斷。';return;}
+  if(typeof d.id!=='string')return;
+  const p=pending.get(d.id);if(!p)return;pending.delete(d.id);clearTimeout(p.timer);
+  if(d.type==='result')p.resolve(d.result);else if(d.type==='error')p.reject(new Error(typeof d.error==='string'?d.error:'工具處理失敗。'));else if(d.type==='disconnected'){p.resolve(null);resetConnection();}
+});
+function request(type,data={}){
+  if(!session)throw Error('工具尚未連線。');
+  const id=crypto.randomUUID();return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('工具處理逾時；請檢查工具畫面。'));},120000);
+    pending.set(id,{resolve,reject,timer});frame.contentWindow.postMessage({channel:'scout.colorcut',version:1,session,id,type,...data},engineOrigin);
+  });
+}
+function validateRules(rules,count){
+  if(!Array.isArray(rules)||!rules.length||rules.length>1000)throw Error('Gemini 未返回可用的面配色。');
+  const seen=new Set();let total=0;
+  return rules.map(r=>{
+    if(!r||typeof r.label!=='string'||!r.label.trim()||r.label.length>100||typeof r.color!=='string'||!/^#[0-9a-f]{6}$/i.test(r.color)||!Array.isArray(r.faceIndices)||!r.faceIndices.length)throw Error('Gemini 配色格式無效。');
+    total+=r.faceIndices.length;if(total>count)throw Error('Gemini 返回過多面號。');
+    for(const n of r.faceIndices){if(!Number.isSafeInteger(n)||n<0||n>=count||seen.has(n))throw Error('Gemini 返回重複或無效面號。');seen.add(n);}
+    return {label:r.label,color:r.color.toUpperCase(),faceIndices:r.faceIndices.slice()};
+  });
+}
+// Compact, exact source face ranges. Every expanded face still needs to have
+// been explicitly returned to Gemini during this analysis; ranges never infer
+// a geometric region or replace the model's semantic decision.
+function expandColorRanges(rules,total,seen){
+  if(!Array.isArray(rules)||!rules.length||rules.length>1000)throw Error('Gemini 面範圍配色格式無效。');
+  let rangeCount=0,faceTotal=0;
+  const expanded=rules.map(rule=>{
+    if(!rule||typeof rule!=='object'||!Array.isArray(rule.ranges)||!rule.ranges.length)throw Error('Gemini 面範圍配色格式無效。');
+    const faceIndices=[];
+    for(const range of rule.ranges){
+      if(++rangeCount>10000||!range||!Number.isSafeInteger(range.start)||range.start<0||!Number.isSafeInteger(range.count)||range.count<1||range.start>=total||range.count>total-range.start)throw Error('Gemini 配色面範圍無效。');
+      faceTotal+=range.count;if(faceTotal>10000)throw Error('Gemini 範圍配色超過每次 10,000 面上限。');
+      for(let i=range.start;i<range.start+range.count;i++){
+        if(!seen.has(i))throw Error('Gemini 指派了尚未讀取的面號。');
+        faceIndices.push(i);
+      }
+    }
+    return {label:rule.label,color:rule.color,faceIndices};
+  });
+  return validateRules(expanded,total);
+}
+// A bounded progress hint helps successive independent analyses target gaps.
+// It is not permission to color: current-session reads are still required.
+function coverageHint(read,limit=200){
+  const sorted=Array.from(read).sort((a,b)=>a-b),ranges=[];
+  let start=null,last=null,truncated=false;
+  for(const id of sorted){
+    if(start===null){start=last=id;continue;}
+    if(id===last+1){last=id;continue;}
+    if(ranges.length===limit){truncated=true;break;}
+    ranges.push({start,count:last-start+1});start=last=id;
+  }
+  if(!truncated&&start!==null){if(ranges.length<limit)ranges.push({start,count:last-start+1});else truncated=true;}
+  return {readCount:read.size,ranges,truncated};
+}
+// A sparse spatial query must not synchronously scan the entire source mesh.
+// nextOffset is the first unscanned face even when this page has zero matches.
+function findFacesInBox(coords,total,lo,hi,offset,count){
+  const faces=[];let cursor=offset,scanned=0;const scanLimit=20000;
+  for(;cursor<total&&faces.length<count&&scanned<scanLimit;cursor++,scanned++){
+    const k=cursor*9,centroid=[(coords[k]+coords[k+3]+coords[k+6])/3,(coords[k+1]+coords[k+4]+coords[k+7])/3,(coords[k+2]+coords[k+5]+coords[k+8])/3];
+    if(centroid.every((v,i)=>v>=lo[i]&&v<=hi[i]))faces.push({faceIndex:cursor,vertices:Array.from(coords.subarray(k,k+9))});
+  }
+  return {faces,nextOffset:cursor<total?cursor:null,scanned,scanLimit,selection:'triangle centroid inside box'};
+}
+// Geometry-only, sampled orthographic summaries; no inferred semantic labels.
+// Source coordinates are preserved. Painter sorting is approximate and triangle
+// subsampling can leave holes, so these are context rather than a mesh oracle.
+function makeMeshViews(coords,total,min,max){
+  const specs=[{axis:0,h:1,v:2,label:'+X 視向（橫 +Y，直 +Z）'},{axis:1,h:0,v:2,label:'+Y 視向（橫 +X，直 +Z）'},{axis:2,h:0,v:1,label:'+Z 視向（橫 +X，直 +Y）'}];
+  const step=Math.max(1,Math.ceil(total/30000)),sampled=Math.ceil(total/step),views=[];
+  for(const spec of specs){
+    const canvas=document.createElement('canvas');canvas.width=384;canvas.height=384;
+    const context=canvas.getContext('2d');if(!context)throw Error('未能繪製模型概覽。');
+    context.fillStyle='#f5f8f6';context.fillRect(0,0,384,384);
+    const span=Math.max(max[spec.h]-min[spec.h],max[spec.v]-min[spec.v]);if(!(span>0))throw Error('模型視圖尺寸無效。');
+    const scale=344/span,midH=(min[spec.h]+max[spec.h])/2,midV=(min[spec.v]+max[spec.v])/2;
+    const ids=[];for(let i=0;i<total;i+=step){const k=i*9;ids.push({k,depth:(coords[k+spec.axis]+coords[k+3+spec.axis]+coords[k+6+spec.axis])/3});}
+    ids.sort((a,b)=>a.depth-b.depth);
+    for(const {k} of ids){
+      const a=[coords[k],coords[k+1],coords[k+2]],b=[coords[k+3],coords[k+4],coords[k+5]],c=[coords[k+6],coords[k+7],coords[k+8]];
+      const u=b.map((n,i)=>n-a[i]),v=c.map((n,i)=>n-a[i]);
+      const normal=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...normal);
+      const shade=Math.round(130+75*(len?Math.abs(normal[spec.axis])/len:0));context.fillStyle=`rgb(${shade},${Math.min(255,shade+13)},${shade})`;
+      context.beginPath();for(let j=0;j<3;j++){const p=[a,b,c][j],x=192+(p[spec.h]-midH)*scale,y=192-(p[spec.v]-midV)*scale;if(j===0)context.moveTo(x,y);else context.lineTo(x,y);}context.closePath();context.fill();
+    }
+    views.push({label:spec.label,dataUrl:canvas.toDataURL('image/png')});
+  }
+  return {views,sampled};
+}
+// Sort source face IDs by centroid locality, not by original STL face order.
+// Morton order is only a transport heuristic; it does not classify body parts.
+function spatialFaceOrder(coords,total){
+  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+  for(let i=0;i<coords.length;i++){const n=coords[i],axis=i%3;if(!Number.isFinite(n))throw Error('網格包含無效座標。');min[axis]=Math.min(min[axis],n);max[axis]=Math.max(max[axis],n);}
+  const entries=[];
+  for(let face=0;face<total;face++){
+    const k=face*9,q=[];
+    for(let axis=0;axis<3;axis++){const center=(coords[k+axis]+coords[k+3+axis]+coords[k+6+axis])/3,span=max[axis]-min[axis];q.push(span?Math.max(0,Math.min(1023,Math.floor((center-min[axis])/span*1023))):0);}
+    let code=0;for(let bit=0;bit<10;bit++)for(let axis=0;axis<3;axis++)code|=((q[axis]>>bit)&1)<<(3*bit+axis);
+    entries.push({face,code});
+  }
+  entries.sort((a,b)=>a.code-b.code||a.face-b.face);
+  return {ids:entries.map(e=>e.face),bounds:{min,max}};
+}
+// Project only the current batch over the cached whole-mesh views. Red is a
+// location marker, not a material, semantic label, or visibility test. Hidden
+// triangles are deliberately projected as well and can overlap one another.
+async function makeBatchViews(coords,faceIds,min,max,overview,context){
+  if(!context.viewImages)context.viewImages=await Promise.all(overview.views.map(view=>new Promise((resolve,reject)=>{const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>reject(Error('未能讀取模型示意圖。'));image.src=view.dataUrl;})));
+  const axes=[{h:1,v:2},{h:0,v:2},{h:0,v:1}];
+  return overview.views.map((view,i)=>{
+    const {h,v}=axes[i],canvas=document.createElement('canvas');canvas.width=384;canvas.height=384;
+    const ctx=canvas.getContext('2d');if(!ctx)throw Error('未能繪製批次示意圖。');ctx.drawImage(context.viewImages[i],0,0);
+    const scale=344/Math.max(max[h]-min[h],max[v]-min[v]),midH=(min[h]+max[h])/2,midV=(min[v]+max[v])/2;
+    ctx.fillStyle='rgba(230,35,35,0.35)';ctx.strokeStyle='rgba(190,0,0,0.65)';ctx.lineWidth=0.65;
+    for(const face of faceIds){
+      const k=face*9;ctx.beginPath();
+      for(let vertex=0;vertex<3;vertex++){const j=k+vertex*3,x=192+(coords[j+h]-midH)*scale,y=192-(coords[j+v]-midV)*scale;if(vertex===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}
+      ctx.closePath();ctx.fill();ctx.stroke();
+    }
+    return {label:view.label+'（紅色投影為本批面號的位置，非物件顏色）',dataUrl:canvas.toDataURL('image/png')};
+  });
+}
+function showMeshViews(views){
+  const container=$('mesh-views');container.replaceChildren();
+  for(const view of views){const figure=document.createElement('figure'),image=document.createElement('img'),caption=document.createElement('figcaption');image.src=view.dataUrl;image.alt='網格概覽 '+view.label;caption.textContent=view.label;figure.append(image,caption);container.append(figure);}
+  container.hidden=false;$('mesh-views-note').hidden=false;
+}
+$('prompt').addEventListener('input',()=>{$('oneclick-status').textContent='';$('status').textContent=session?'要求已更改；現有配色及切件保持不變，按分析後才更新。':'等待工具連線。';});
+$('suggest').onclick=()=>{$('oneclick-status').textContent='';return analyze('replace');};
+$('append').onclick=()=>{$('oneclick-status').textContent='';return analyze('append');};
+async function analyze(mode,keepBusy=false,batch=null){
+  const text=$('prompt').value.trim();if(!text){$('status').textContent='請先輸入配色要求。';return;}
+  setBusy(true);const startingSession=session;let applying=false;$('status').textContent='正在讀取網格及請 Gemini 分析…';
+  try{
+    const previous=mode==='append'?await request('color-rules'):[];if(session!==startingSession)return;
+    if(mode==='append'&&!Array.isArray(previous))throw Error('目前配色無法追加，請使用重新分析取代配色。');
+    const mesh=batch?.context?.mesh||await request('source');if(session!==startingSession)return;
+    if(batch?.signal?.aborted)throw Error('分批分析已停止。');
+    if(!mesh||!Number.isSafeInteger(mesh.triangleCount)||mesh.triangleCount<1||!mesh.positions||mesh.positions.length!==mesh.triangleCount*9)throw Error('網格資料無效。');
+    const coords=mesh.positions, total=mesh.triangleCount;faceCount=total;
+    const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+    if(batch?.context?.bounds){min.splice(0,3,...batch.context.bounds.min);max.splice(0,3,...batch.context.bounds.max);}else{for(let i=0;i<coords.length;i++){const n=coords[i],axis=i%3;if(!Number.isFinite(n))throw Error('網格包含無效座標。');min[axis]=Math.min(min[axis],n);max[axis]=Math.max(max[axis],n);}if(batch?.context)batch.context.bounds={min:[...min],max:[...max]};}
+    const overview=batch?.context?.overview||makeMeshViews(coords,total,min,max);
+    if(batch?.context){batch.context.mesh=mesh;batch.context.overview=overview;}
+    const sentViews=batch?await makeBatchViews(coords,batch.ids,min,max,overview,batch.context):overview.views;if(session!==startingSession)return;if(batch?.signal?.aborted)throw Error('分批分析已停止。');showMeshViews(sentViews);
+    $('mesh-views-note').textContent=batch?'紅色是本批三角面的投影位置，不是模型顏色；隱藏面亦會投影，可能重疊或遮擋，背景為抽樣示意圖。圖像會送至 Gemini。':'以來源網格抽樣繪製的示意圖，可能有缺面或遮擋；不是精確渲染。圖像會送至 Gemini。';
+    const seen=new Set(),small=!!batch||total<=1000;
+    if(batch)for(const id of batch.ids)seen.add(id);else if(small)for(let i=0;i<total;i++)seen.add(i);
+    const instruction=(mode==='append'?'這是一次獨立的追加分析。新指派會覆蓋同一面的舊色，其他面保留舊色；現有配色摘要：'+JSON.stringify(previous.map(r=>({label:r.label,color:r.color,count:r.faceIndices.length})))+'。先前成功分析讀取面號的進度提示（非已上色清單，可能截斷）：'+JSON.stringify(coverageHint(cumulativeRead))+'。可優先查詢未涵蓋範圍；但之前讀過的面在本次指派前仍必須重新查詢，不能假定它的顏色或語意。\n':'重新分析，結果將取代之前的所有面配色。\n')+'你是 3D 網格配色指揮者。按用戶要求分析 STL 幾何，使用 read_face_range 或 read_faces_in_box 查詢來源三角面，最後用 set_face_colors 指定明確面號，或 set_face_color_ranges 指定連續面號範圍 start 和 count。範圍內每一面都必須已讀，不能用範圍猜測未讀的面。每面由連續 9 個數字表示三個 XYZ 頂點，面號由 0 開始；只能為已讀過的面上色，不可重複面號。不能確定的面不要猜，留空。每個查詢最多讀 500 面，同一輪最多 8 個讀取查詢；兩種配色指令都必須單獨呼叫。空間查詢每次最多掃描 20000 面；即使沒有匹配面，如 nextOffset 非 null 仍須繼續分頁，不能當作全部查完。整次最多讀 10000 面及 24 輪，若不能完整分析須留下未指定面。\n用戶要求：'+text+'\n三角面總數：'+total+'\n原始座標範圍：'+JSON.stringify({min,max})+'\n附三張原始座標正軸視向示意圖，非照片且僅由 '+overview.sampled+' / '+total+' 個三角面抽樣繪製，可能缺面、遮擋或深度排序錯誤。圖片有助理解形狀，但必須以查詢到的實際三角面決定面號。圖像視向及座標軸依各圖文字標示。'+(batch?'\n三張圖中紅色是本批所有面的投影位置，不是模型顏色；隱藏面亦有投影，可能重疊或遮擋，背景是取樣的全模型。不要把紅色當作配色要求。\n之前批次的部位及顏色：'+JSON.stringify(batch.legend)+'。相同部位請使用同一標籤及完全相同的顏色；如一個部位確有不同顏色，使用不同標籤。只根據已提供幾何判斷，不能確定就不要猜。\n本批按三角面位置分組，原始面號不一定連續。每項為 [原始全局面號, x1,y1,z1,x2,y2,z2,x3,y3,z3]。只能指派這批列出的原始面號；連續範圍內若有未列出的面，不可用該範圍。若整批均不確定，可單獨呼叫 skip_batch，該批維持原色。批次面資料：'+JSON.stringify(batch.ids.map(id=>[id,...coords.subarray(id*9,id*9+9)])):small?'\n全部三角面頂點：'+JSON.stringify(Array.from(coords)):'\n此模型較大，請使用 read_face_range 或 read_faces_in_box 查詢需要的頂點。');
+    const colorTool={name:'set_face_colors',description:'Assign colors only to previously provided source triangles. Uncertain faces stay unchanged.',parameters:{type:'OBJECT',properties:{rules:{type:'ARRAY',items:{type:'OBJECT',properties:{label:{type:'STRING'},color:{type:'STRING',description:'#RRGGBB'},faceIndices:{type:'ARRAY',items:{type:'INTEGER'}}},required:['label','color','faceIndices']}}},required:['rules']}};
+    const rangeColorTool={name:'set_face_color_ranges',description:'Assign exact contiguous source face ranges. Every face in every range must have been read in this analysis; no overlaps, at most 10000 faces total.',parameters:{type:'OBJECT',properties:{rules:{type:'ARRAY',items:{type:'OBJECT',properties:{label:{type:'STRING'},color:{type:'STRING',description:'#RRGGBB'},ranges:{type:'ARRAY',items:{type:'OBJECT',properties:{start:{type:'INTEGER',description:'Zero-based first face'},count:{type:'INTEGER',description:'Number of consecutive faces'}},required:['start','count']}}},required:['label','color','ranges']}}},required:['rules']}};
+    const readTool={name:'read_face_range',description:'Read a consecutive range of source triangle vertices, at most 500 faces per call.',parameters:{type:'OBJECT',properties:{start:{type:'INTEGER',description:'Zero-based first face'},count:{type:'INTEGER',description:'Number of faces, 1 to 500'}},required:['start','count']}};
+    const boxTool={name:'read_faces_in_box',description:'Read faces whose centroid is inside an axis-aligned box in original STL coordinates. Scans at most 20000 source faces per call and returns at most 500 matches. Even an empty page may have nextOffset: continue until it is null.',parameters:{type:'OBJECT',properties:{min:{type:'ARRAY',items:{type:'NUMBER'},description:'Minimum x,y,z'},max:{type:'ARRAY',items:{type:'NUMBER'},description:'Maximum x,y,z'},offset:{type:'INTEGER',description:'First source face index to scan, zero for first page'},count:{type:'INTEGER',description:'Maximum returned faces, 1 to 500'}},required:['min','max','offset','count']}};
+    const skipTool={name:'skip_batch',description:'Leave every face in this batch unchanged if none can be identified confidently.',parameters:{type:'OBJECT',properties:{}}};
+    const headers={'Content-Type':'application/json'};if(API_KEY)headers['x-goog-api-key']=API_KEY;
+    const viewParts=sentViews.flatMap(view=>[{text:'網格示意：'+view.label},{inlineData:{mimeType:'image/png',data:view.dataUrl.slice('data:image/png;base64,'.length)}}]);
+    const contents=[{role:'user',parts:[{text:instruction},...viewParts]}];let sent=small?(batch?batch.ids.length:total):0,finalRules=null;
+    for(let round=0;round<24;round++){
+      $('status').textContent=`Gemini 正在分析（第 ${round+1} 輪，已讀 ${seen.size} / ${total} 面）…`;
+      const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{method:'POST',credentials:'include',headers,...(batch?{signal:batch.signal}:{}),body:JSON.stringify({contents,tools:[{functionDeclarations:[colorTool,rangeColorTool,readTool,boxTool,...(batch?[skipTool]:[])]}],toolConfig:{functionCallingConfig:{mode:'ANY',allowedFunctionNames:['read_face_range','read_faces_in_box','set_face_colors','set_face_color_ranges',...(batch?['skip_batch']:[])]}}})});
+      if(!response.ok)throw Error('Gemini HTTP '+response.status);
+      const data=await response.json();if(session!==startingSession)return;if(batch?.signal?.aborted)throw Error('分批分析已停止。');
+      const modelContent=data?.candidates?.[0]?.content,parts=modelContent?.parts||[],calls=parts.filter(p=>p?.functionCall);
+      if(!calls.length||calls.length>8)throw Error('Gemini 工具指令數量無效（每輪最多 8 個）。');
+      const ids=new Set();for(const p of calls){const id=p.functionCall.id;if(id!==undefined&&(typeof id!=='string'||!id||id.length>200||ids.has(id)))throw Error('Gemini 工具指令識別碼無效。');if(id!==undefined)ids.add(id);}
+      if(calls.some(p=>['set_face_colors','set_face_color_ranges','skip_batch'].includes(p.functionCall.name))&&calls.length!==1)throw Error('Gemini 配色指令必須獨立執行。');
+      if(calls[0].functionCall.name==='skip_batch'){if(!batch||Object.keys(calls[0].functionCall.args||{}).length)throw Error('跳過批次指令無效。');finalRules=[];break;}
+      if(['set_face_colors','set_face_color_ranges'].includes(calls[0].functionCall.name)){
+        const call=calls[0].functionCall;
+        const checked=call.name==='set_face_color_ranges'?expandColorRanges(call.args?.rules,total,seen):validateRules(call.args?.rules,total);
+        for(const rule of checked)for(const id of rule.faceIndices)if(!seen.has(id))throw Error('Gemini 指派了尚未讀取的面號。');
+        finalRules=checked;break;
+      }
+      const responses=[];
+      for(const {functionCall:call} of calls){
+      let result;
+      if(call.name==='read_face_range'){
+        const start=call.args?.start,count=call.args?.count;
+        if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(count)||count<1||count>500||start+count>total||(batch&&Array.from({length:count},(_,i)=>start+i).some(id=>!seen.has(id))))throw Error('Gemini 要求的面範圍無效。');
+        if(sent+count>10000)throw Error('Gemini 查詢超過 10,000 面的分析上限；請簡化模型或使用手動方式。');
+        const vertices=Array.from(coords.subarray(start*9,(start+count)*9));sent+=count;for(let i=start;i<start+count;i++)seen.add(i);
+        result={start,count,vertices};
+      }else if(call.name==='read_faces_in_box'){
+        const lo=call.args?.min,hi=call.args?.max,offset=call.args?.offset,count=call.args?.count;
+        if(!Array.isArray(lo)||!Array.isArray(hi)||lo.length!==3||hi.length!==3||lo.some((n,i)=>typeof n!=='number'||!Number.isFinite(n)||typeof hi[i]!=='number'||!Number.isFinite(hi[i])||n>hi[i])||!Number.isSafeInteger(offset)||offset<0||offset>total||!Number.isSafeInteger(count)||count<1||count>500)throw Error('Gemini 要求的空間範圍無效。');
+        if(batch)throw Error('分批分析不能查詢批次以外的空間範圍。');
+        result=findFacesInBox(coords,total,lo,hi,offset,count);
+        if(sent+result.faces.length>10000)throw Error('Gemini 查詢超過 10,000 面的分析上限；請簡化模型或使用手動方式。');
+        sent+=result.faces.length;for(const f of result.faces)seen.add(f.faceIndex);
+      }else throw Error('Gemini 要求了不支援的工具。');
+      const functionResponse={name:call.name,response:result};if(typeof call.id==='string')functionResponse.id=call.id;
+      responses.push({functionResponse});
+      }
+      contents.push({role:'model',parts});
+      contents.push({role:'user',parts:responses});
+    }
+    if(!finalRules)throw Error('Gemini 超過 24 輪分析上限；請重試或使用手動方式。');
+    if(batch)return {rules:finalRules,seen};
+    const changed=new Set(finalRules.flatMap(r=>r.faceIndices));
+    const combined=mode==='append'?[...previous.map(r=>({...r,faceIndices:r.faceIndices.filter(id=>!changed.has(id))})).filter(r=>r.faceIndices.length),...finalRules]:finalRules;
+    // Validate the entire replacement before asking the engine to atomically apply it.
+    const checked=validateRules(combined,total);if(checked.length>1000||checked.reduce((n,r)=>n+r.faceIndices.length,0)>1000000)throw Error('合併配色超過上限（1000 組或 100 萬面）。');
+    clearPrepared();applying=true;const result=await request('face-colors',{rules:checked});applying=false;if(session!==startingSession)return;
+    proposal=checked;if(mode==='replace')cumulativeRead=new Set();for(const id of seen)cumulativeRead.add(id);
+    const assigned=proposal.reduce((n,r)=>n+r.faceIndices.length,0);
+    $('proposal').textContent=proposal.map(r=>`${r.label} · ${r.color} · ${r.faceIndices.length} 面`).join('\n')+`\n\n本次已讀 ${seen.size} / ${faceCount} 面；成功分析累計讀過 ${cumulativeRead.size} / ${faceCount} 面，累計指派 ${assigned} 面；未指派維持原色。已讀不等於識別正確，請核對預覽。`;
+    $('proposal').hidden=false;hasCut=false;$('cut-status').textContent='配色已更改，請重新切件。';if(result.previewError){$('status').textContent='配色已套用，但工具預覽未能更新；請重新連線並檢查，勿以舊預覽判斷。';return false;}$('status').textContent=`已套用 ${result.faceCount} 面；請核對配色後切件。`;
+    return true;
+  }catch(e){if(session===startingSession){if(applying){hasCut=false;$('cut-status').textContent='配色套用狀態未確認；請核對工具畫面並重新切件。';$('status').textContent='套用狀態未確認，請核對配色：'+e.message;}else $('status').textContent='未能取得建議，保留原有配色及切件：'+e.message;}}
+  finally{if(!keepBusy&&session===startingSession)setBusy(false);}
+}
+// Analyse the whole mesh in bounded independent requests. Nothing is applied
+// until all batches succeed and the combined proposal validates. Uncertain faces
+// remain unchanged; full coverage of inputs does not establish semantic accuracy.
+async function analyzeAllBatches(){
+  const startingSession=session,context={},controller=new AbortController(),wasBusy=busy;let applying=false;
+  batchController=controller;setBusy(true);
+  try{
+    const mesh=await request('source');if(session!==startingSession)return;
+    if(!mesh||!Number.isSafeInteger(mesh.triangleCount)||mesh.triangleCount<1||!mesh.positions||mesh.positions.length!==mesh.triangleCount*9)throw Error('網格資料無效。');
+    if(controller.signal.aborted)throw Error('分批分析已停止。');
+    const total=mesh.triangleCount;if(total>100000)throw Error('自動分批目前最多 100,000 面；請先簡化模型或使用分次分析。');
+    context.mesh=mesh;const spatial=spatialFaceOrder(mesh.positions,total);context.bounds=spatial.bounds;const groups=new Map(),seen=new Set(),labelColors=new Map();
+    for(let start=0;start<total;start+=500){
+      $('oneclick-status').textContent=`第 1 步：Gemini 分批分析 ${start} / ${total} 面；尚未套用。`;
+      const batch=await analyze('replace',true,{ids:spatial.ids.slice(start,start+500),context,signal:controller.signal,legend:[...groups.values()].map(({label,color})=>({label,color}))});
+      if(session!==startingSession)return;
+      if(controller.signal.aborted)throw Error('分批分析已停止。');
+      if(!batch)throw Error('批次分析失敗；請查看配色狀態。');
+      for(const id of batch.seen)seen.add(id);
+      for(const rule of batch.rules){const label=rule.label.trim(),key=label.toLowerCase(),prior=labelColors.get(key);if(prior&&prior.color!==rule.color)throw Error('同一部位標籤在不同批次使用不同顏色，已停止套用：'+label);if(!prior){labelColors.set(key,{label,color:rule.color});groups.set(key,{label,color:rule.color,faceIndices:[]});}groups.get(key).faceIndices.push(...rule.faceIndices);}
+      if(groups.size>1000)throw Error('分批配色超過 1000 組上限。');
+    }
+    const checked=validateRules([...groups.values()],total);if(controller.signal.aborted)throw Error('分批分析已停止。');
+    // The atomic engine request cannot be safely cancelled once sent.
+    batchController=null;setBusy(true);clearPrepared();applying=true;
+    const result=await request('face-colors',{rules:checked});applying=false;if(session!==startingSession)return;
+    proposal=checked;faceCount=total;cumulativeRead=seen;hasCut=false;
+    const assigned=checked.reduce((n,r)=>n+r.faceIndices.length,0);
+    $('proposal').textContent=checked.map(r=>`${r.label} · ${r.color} · ${r.faceIndices.length} 面`).join('\n')+`\n\n分批提供 ${seen.size} / ${total} 面；指派 ${assigned} 面，未指派維持原色。已讀不等於識別正確，請核對預覽。`;
+    $('proposal').hidden=false;$('cut-status').textContent='配色已更改，請重新切件。';if(result.previewError){$('status').textContent='配色已套用，但工具預覽未能更新；請重新連線並檢查，勿以舊預覽判斷。';return false;}$('status').textContent=`已套用 ${result.faceCount} 面；請核對配色後切件。`;return true;
+  }catch(e){if(session===startingSession){if(applying){hasCut=false;$('cut-status').textContent='配色套用狀態未確認；請核對工具畫面並重新切件。';$('status').textContent='套用狀態未確認，請核對配色：'+e.message;}else $('status').textContent='分批分析未完成，保留原有配色及切件：'+e.message;}}
+  finally{if(batchController===controller)batchController=null;if(session===startingSession)setBusy(wasBusy);}
+}
+// AI is a constrained caller of validated data commands, never generated code.
+// No ZIP or raw mesh is sent to Gemini in this action; only dimensions and counts.
+$('command').onclick=()=>{$('oneclick-status').textContent='';return runCommand();};
+async function runCommand(keepBusy=false){
+  const text=$('prompt').value.trim();if(!text){$('command-status').textContent='請先輸入切件要求。';return;}
+  const startingSession=session;let configured=false,split=false,prepared=false;setBusy(true);$('command-status').textContent='Gemini 正在規劃切件…';
+  try{
+    const mesh=await request('source');if(session!==startingSession)return;
+    if(!mesh||!Number.isSafeInteger(mesh.triangleCount)||mesh.triangleCount<1||!mesh.positions||mesh.positions.length!==mesh.triangleCount*9)throw Error('網格資料無效。');
+    const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+    for(let i=0;i<mesh.positions.length;i++){const value=mesh.positions[i],axis=i%3;if(!Number.isFinite(value))throw Error('網格包含無效座標。');min[axis]=Math.min(min[axis],value);max[axis]=Math.max(max[axis],value);}
+    const current={target:Number($('target').value),maxEdge:Number($('edge').value),clearance:Number($('clearance').value),jointType:$('joint-type').value,autoOrient:$('auto-orient').checked};
+    const specs=[
+      {name:'configure_cut',description:'Set target size and printer limit in mm, clearance, and joint type. Call before splitting.',parameters:{type:'OBJECT',properties:{target:{type:'NUMBER'},maxEdge:{type:'NUMBER'},clearance:{type:'NUMBER'},jointType:{type:'STRING',enum:['pins','integrated','dovetail']}},required:['target','maxEdge','clearance','jointType']}},
+      {name:'split_model',description:'Run the local cut using the configured settings.',parameters:{type:'OBJECT',properties:{}}},
+      {name:'prepare_export',description:'Prepare a ZIP download after a successful split. ZIP bytes stay local and are not sent to Gemini.',parameters:{type:'OBJECT',properties:{autoOrient:{type:'BOOLEAN'}},required:['autoOrient']}},
+      {name:'finish',description:'Finish once done, or if the user request cannot be safely fulfilled.',parameters:{type:'OBJECT',properties:{summary:{type:'STRING'}},required:['summary']}}
+    ];
+    const instruction='你是 ColorCut 的切件指揮者，根據用戶要求及現有設定，依序呼叫 configure_cut、split_model、prepare_export，最後 finish。只使用提供的工具，不產生程式。尺寸單位 mm；不得虛構已完成的操作。如用戶沒有指定某項，沿用現有設定。公母榫和燕尾榫有嚴格限制；若出錯應停止。輸出的 ZIP 不會傳給你。用戶要求：'+text+'\n模型來源尺寸：'+JSON.stringify({min,max,size:max.map((v,i)=>v-min[i]),triangleCount:mesh.triangleCount})+'\n現有設定：'+JSON.stringify(current)+'\n目前配色摘要：'+JSON.stringify((proposal||[]).map(r=>({label:r.label,color:r.color,count:r.faceIndices.length})))+'；沒有列出或無法確定的面可能仍是原色。';
+    const headers={'Content-Type':'application/json'};if(API_KEY)headers['x-goog-api-key']=API_KEY;
+    const contents=[{role:'user',parts:[{text:instruction}]}];let finished=false;
+    for(let round=0;round<8;round++){
+      $('command-status').textContent=`Gemini 正在指揮工具（第 ${round+1} 輪）…`;
+      const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',{method:'POST',credentials:'include',headers,body:JSON.stringify({contents,tools:[{functionDeclarations:specs}],toolConfig:{functionCallingConfig:{mode:'ANY',allowedFunctionNames:specs.map(s=>s.name)}}})});
+      if(!response.ok)throw Error('Gemini HTTP '+response.status);
+      const data=await response.json();if(session!==startingSession)return;
+      const parts=data?.candidates?.[0]?.content?.parts,calls=Array.isArray(parts)?parts.filter(p=>p?.functionCall):[];
+      if(calls.length!==1)throw Error('切件指令每輪必須只有一個工具呼叫。');
+      const call=calls[0].functionCall;if(call.id!==undefined&&(typeof call.id!=='string'||!call.id||call.id.length>200))throw Error('工具識別碼無效。');
+      const args=call.args||{};let result;
+      if(call.name==='configure_cut'){
+        if(configured||split)throw Error('切件設定次序無效。');
+        const {target,maxEdge,clearance,jointType}=args;
+        if(typeof target!=='number'||!Number.isFinite(target)||target<=0||target>5000||typeof maxEdge!=='number'||!Number.isFinite(maxEdge)||maxEdge<30||maxEdge>5000||typeof clearance!=='number'||!Number.isFinite(clearance)||clearance<0||clearance>1||!['pins','integrated','dovetail'].includes(jointType))throw Error('Gemini 提供的切件設定無效。');
+        clearPrepared();hasCut=false;$('cut-status').textContent='設定已更改，尚未完成切件。';
+        await request('configure',{target,maxEdge,clearance,jointType});if(session!==startingSession)return;
+        $('target').value=target;$('edge').value=maxEdge;$('clearance').value=clearance;$('joint-type').value=jointType;configured=true;result={configured:true,target,maxEdge,clearance,jointType};
+      }else if(call.name==='split_model'){
+        if(!configured||split)throw Error('請先設定，且每次指揮只可切件一次。');
+        const cut=await request('split');if(session!==startingSession)return;
+        if(cut.previewError){hasCut=true;split=true;$('cut-status').textContent='切件已完成，但預覽未能更新；請檢查後才下載。';throw Error('切件已完成但預覽未能更新，已停止自動準備 ZIP。');}
+        if(!cut||!Array.isArray(cut.parts)||!Array.isArray(cut.joints)||!Number.isSafeInteger(cut.pinCount))throw Error('切件結果無效。');
+        split=true;hasCut=true;$('cut-status').textContent=`切件完成：${cut.parts.length} 件、${cut.pinCount} 枝獨立插銷。請先測印。`;
+        result={partCount:cut.parts.length,jointCount:cut.joints.length,pinCount:cut.pinCount,jointType:cut.jointType};
+      }else if(call.name==='prepare_export'){
+        if(!split||prepared||typeof args.autoOrient!=='boolean')throw Error('須先成功切件，並提供有效的擺位設定。');
+        const output=await request('export',{autoOrient:args.autoOrient});if(session!==startingSession)return;
+        if(!(output?.zip instanceof ArrayBuffer))throw Error('ZIP 資料無效。');
+        clearPrepared();preparedUrl=URL.createObjectURL(new Blob([output.zip],{type:'application/zip'}));$('prepared-export').href=preparedUrl;$('auto-orient').checked=args.autoOrient;prepared=true;result={prepared:true,byteLength:output.zip.byteLength,autoOrient:args.autoOrient};
+      }else if(call.name==='finish'){
+        if(typeof args.summary!=='string'||args.summary.length>1000)throw Error('Gemini 摘要無效。');
+        finished=true;$('command-status').textContent=`指揮已結束。本次操作：${configured?'已設定':'未設定'}、${split?'已切件':'未切件'}、${prepared?'ZIP 已準備':'ZIP 未準備'}。 Gemini：${args.summary}`;break;
+      }else throw Error('Gemini 要求了不支援的切件指令。');
+      contents.push({role:'model',parts});const functionResponse={name:call.name,response:result};if(typeof call.id==='string')functionResponse.id=call.id;contents.push({role:'user',parts:[{functionResponse}]});
+    }
+    if(!finished)throw Error('Gemini 超過切件指揮輪數上限。');
+    return prepared;
+  }catch(e){if(session===startingSession)$('command-status').textContent=`指揮未完成：${e.message}。本次操作：${configured?'已設定':'未確認設定'}、${split?'已切件':'未切件'}、${prepared?'ZIP 已準備':'ZIP 未準備'}。`;}
+  finally{if(!keepBusy&&session===startingSession)setBusy(false);}
+}
+$('cancel-batches').onclick=()=>{if(batchController){batchController.abort();$('cancel-batches').disabled=true;$('oneclick-status').textContent='正在停止分批分析，原配色及切件保持不變…';}};
+$('oneclick').onclick=async()=>{
+  const startingSession=session;if(!$('prompt').value.trim()){$('oneclick-status').textContent='請先輸入配色及切件要求。';return;}
+  setBusy(true);$('oneclick-status').textContent='第 1 步：Gemini 正在分析並套用配色…';
+  try{
+    const colored=await analyzeAllBatches();if(session!==startingSession)return;
+    if(!colored){$('oneclick-status').textContent=$('status').textContent.includes('配色已套用，但工具預覽未能更新')?'配色已套用但預覽未能更新，沒有繼續切件；請看配色狀態。':'配色未完成，沒有繼續切件；詳情請看配色狀態。';return;}
+    const assigned=proposal.reduce((n,r)=>n+r.faceIndices.length,0);
+    $('oneclick-status').textContent=`第 2 步：已指派 ${assigned} / ${faceCount} 面，Gemini 正在指揮切件及準備 ZIP…`;
+    const prepared=await runCommand(true);if(session!==startingSession)return;
+    $('oneclick-status').textContent=prepared?`已套用配色及準備 ZIP；本次指派 ${assigned} / ${faceCount} 面，${faceCount-assigned} 面維持原色。指派不代表辨色正確，請核對預覽並先測印。`:`配色已套用（指派 ${assigned} / ${faceCount} 面），但本次未完成 ZIP；請看切件指揮狀態。`;
+  }finally{if(session===startingSession)setBusy(false);}
+};
+$('cut').onclick=async()=>{
+  $('oneclick-status').textContent='';
+  const target=Number($('target').value),maxEdge=Number($('edge').value),clearance=Number($('clearance').value);
+  if(!$('target').value||!$('edge').value||!$('clearance').value||!Number.isFinite(target)||target<=0||target>5000||!Number.isFinite(maxEdge)||maxEdge<30||maxEdge>5000||!Number.isFinite(clearance)||clearance<0||clearance>1){$('cut-status').textContent='尺寸或公差無效。';return;}
+  setBusy(true);clearPrepared();hasCut=false;try{await request('configure',{target,maxEdge,clearance,jointType:$('joint-type').value});const result=await request('split');hasCut=true;$('cut-status').textContent=result.previewError?'切件已完成，但預覽未能更新；下載前請檢查工具畫面。':`切件完成：${result.parts.length} 件、${result.pinCount} 枝獨立插銷。請先測印。`;}catch(e){$('cut-status').textContent='切件失敗：'+e.message;}finally{setBusy(false);}
+};
+for(const id of ['target','edge','clearance','joint-type'])$(id).addEventListener('input',()=>{$('oneclick-status').textContent='';clearPrepared();hasCut=false;$('cut-status').textContent='設定已改，請重新切件。';setBusy(busy);});
+$('auto-orient').addEventListener('change',()=>{$('oneclick-status').textContent='';clearPrepared();});
+$('download').onclick=async()=>{setBusy(true);try{const r=await request('export',{autoOrient:$('auto-orient').checked});if(!(r.zip instanceof ArrayBuffer))throw Error('ZIP 資料無效。');const url=URL.createObjectURL(new Blob([r.zip],{type:'application/zip'})),a=document.createElement('a');a.href=url;a.download='colorcut-parts.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){$('cut-status').textContent='下載失敗：'+e.message;}finally{setBusy(false);}};
+</script></body></html>

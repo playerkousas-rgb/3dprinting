@@ -2,10 +2,10 @@
 
 ```text
 APP STORE / 圖書館 --> 入口白名單 ──> 瀏覽器介面
-                                           ├─ STL 載入與等比例縮放
+                                           ├─ 背景 Worker：STL / 基本 3MF 載入與等比例縮放
                                            ├─ 格仔切件與插銷窿計算
                                            ├─ Three.js 預覽
-                                           └─ STL / 插銷 ZIP 匯出至用戶
+                                           └─ STL / 彩色 3MF 分件及插銷 ZIP 匯出至用戶
 介面 --> APP STORE 讚好／收藏（正式 slug 須核實）
 介面 --> Scout Admin Apps Script ──> 管理員收件端
 ```
@@ -16,4 +16,6 @@ APP STORE / 圖書館 --> 入口白名單 ──> 瀏覽器介面
 
 ## 部署與測試狀態
 
-`index_v1.0.html` → `sync-index.mjs` → Vite `index.html` → `dist/` → Vercel 靜態部署。正式預設 `entry-gate`；僅測試 Preview 可明確設 `VITE_GATE_MODE=open` 並在畫面提示。`VITE_STORE_SLUG` 只在 APP STORE 正式註冊及核實後設定。瀏覽器連 Scout Admin 是單向不透明請求，無法由前端證實資料成功入庫。
+`index_v1.1.html` → `sync-index.mjs` → Vite `index.html` → `dist/` → Vercel 靜態部署。正式預設 `entry-gate`；僅測試 Preview 可明確設 `VITE_GATE_MODE=open` 並在畫面提示。`VITE_STORE_SLUG` 只在 APP STORE 正式註冊及核實後設定。瀏覽器連 Scout Admin 是單向不透明請求，無法由前端證實資料成功入庫。
+
+第一階段核心是自動切件、加插銷位及簡單匯出；格仔顏色只作分件／預覽輔助，不以正確配色或 AI 為前提。STL 流程必須持續支援。3MF 目前僅接受支援的單物件三角面色，保留來源面顏色，新增切面灰色；不可辨識的材質／塗色停止處理而不靜靜輸出無色模型。3MF 擴充不取代第一階段自動切件驗收。Worker 不可突破瀏覽器記憶體限制；3MF 解壓設大小安全上限。
